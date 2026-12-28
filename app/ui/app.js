@@ -59,10 +59,35 @@ const ext = e => { if (e.d) return ''; const i = e.n.lastIndexOf('.'); return i 
 const kind = e => { if (e.d) return 'folder'; const x = ext(e); return /^(png|jpe?g|svg|ico|gif|webp|bmp)$/.test(x) ? 'img' : /^(zip|7z|rar|tar|gz|xz|bz2|zst|cab|iso)$/.test(x) ? 'arc' : /^(cs|py|js|ts|rs|json|xaml|html|css|ahk|toml|csproj|cmd|bat|ps1|xml|yml|yaml|c|cpp|h)$/.test(x) ? 'code' : /^(exe|dll|sys|msi)$/.test(x) ? 'exe' : 'file'; };
 
 /* ═════════ state ═════════ */
-const CFG0 = { theme: 'auto', glass: 'acrylic', alpha: 60, dense: 'normal', side: true, cmd: true, fk: true, hidden: false, system: false, dirSize: 'manual', units: 1024,
+const CFG0 = { perDir: true, photo: true, theme: 'auto', glass: 'acrylic', alpha: 60, dense: 'normal', side: true, cmd: true, fk: true, hidden: false, system: false, dirSize: 'manual', units: 1024,
   dirsFirst: true, date: 'dmy', qs: 'letters', recycle: true, confirmDel: true, editor: 'notepad.exe', rclick: 'menu', tray: true, motion: true, color: true, fresh: true, panes: 'two', split: 0.5, sideW: 216, icons: 'system', selmark: 'text', lang: LANG };
 const newTab = path => ({ path, items: [], e: [], cur: 0, sel: new Set(), sort: { k: 'name', d: 1 }, view: 'full', hist: [path], hp: 0, mode: null, virt: [], top: 0, err: null, lid: 0, focus: null });
-const S = { act: 0, panels: [{ tabs: [], ti: 0, qv: false }, { tabs: [], ti: 0, qv: false }], hot: [], recent: { dirs: [], files: [] }, colors: {}, side: { order: ['hot', 'places', 'drives', 'rdirs', 'rfiles'], hidden: [], places: [] }, cfg: { ...CFG0 } };
+const S = { act: 0, panels: [{ tabs: [], ti: 0, qv: false }, { tabs: [], ti: 0, qv: false }], hot: [], recent: { dirs: [], files: [] }, colors: {}, folders: {}, look: null, side: { order: ['hot', 'places', 'drives', 'rdirs', 'rfiles'], hidden: [], places: [] }, cfg: { ...CFG0 } };
+/* Each folder keeps its own view and sorting: S.folders[lowercase path] = { view, sort, sub }; `sub` lends them to the folders inside.
+   A folder without its own takes them from the nearest such parent, then photo folders get large icons, then S.look, the default. */
+const LOOK0 = { view: 'full', sort: { k: 'name', d: 1 } }, BIN0 = { view: 'full', sort: { k: 'date', d: -1 } };
+const PHOTO = /^(jpe?g|png|gif|bmp|webp|tiff?|heic|heif|avif|svg|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/, MOVIE = /^(mp4|mov|avi|mkv|m4v|3gp|mts|webm)$/;
+const photos = items => { let img = 0, rest = 0; for (const e of items) { if (e.a & 6) continue; const x = ext(e); if (PHOTO.test(x)) img++; else if (!MOVIE.test(x)) rest++; } return img >= 3 && img >= rest * 2; };
+const lookKey = t => t.mode === 'trash' ? 'trash:' : t.mode ? '' : t.path.toLowerCase();
+function lookFrom(path) { for (let q = parent(path); q !== null; q = parent(q)) { const x = S.folders[q.toLowerCase()]; if (x && x.sub) return x; } return null; }
+function lookOf(t) {
+  if (t.mode === 'trash') return S.folders['trash:'] || BIN0;
+  const l = S.folders[t.path.toLowerCase()] || lookFrom(t.path); if (l) return l; const d = S.look || LOOK0;
+  return S.cfg.photo && photos(t.items) ? { ...d, view: 'large' } : d;
+}
+function useLook(t) { if (!S.cfg.perDir) return; const l = lookOf(t); t.view = VIEWS[l.view] ? l.view : 'full'; t.sort = { ...l.sort }; }
+function keepLook(t, more) {
+  const k = lookKey(t); if (!S.cfg.perDir || !k) return; const was = S.folders[k] || {}; delete S.folders[k];   // set again, so that the newest come last
+  S.folders[k] = { view: t.view, sort: { ...t.sort }, ...(was.sub ? { sub: 1 } : {}), ...more }; if (!S.folders[k].sub) delete S.folders[k].sub;
+  const all = Object.keys(S.folders); for (let i = 0; i < all.length - 4000; i++) delete S.folders[all[i]];
+}
+/* A folder that was renamed or moved here takes its look along, with everything inside it. */
+function moveLooks(pairs) {
+  const keys = Object.keys(S.folders); if (!keys.length) return;
+  for (const [a, b] of pairs) { const x = a.toLowerCase(), y = b.toLowerCase(); if (x === y) continue;
+    for (const k of keys) if (S.folders[k] && (k === x || k.startsWith(x + '\\'))) { const n = y + k.slice(x.length); if (!S.folders[n]) S.folders[n] = S.folders[k]; delete S.folders[k]; } }
+  save();
+}
 const SZ = new Map();          // counted folder sizes: lowercase path → bytes
 let DRIVES = [], PLACES = [], ARCH = null, DESK = false;   // DESK: the Space.desk shell is installed and can pin to its Start
 const deskCheck = () => api.call('desk_can_pin').then(v => { DESK = !!v; }).catch(() => { DESK = false; });
@@ -72,7 +97,7 @@ const fdate = t => { if (!t) return ''; const d = new Date(t), z = n => String(n
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 let saveT; function save() { clearTimeout(saveT); saveT = setTimeout(() => {
-  const st = { v: 1, act: S.act, cfg: S.cfg, hot: S.hot, recent: S.recent, colors: S.colors, side: S.side, panels: S.panels.map(pn => ({ ti: pn.ti, tabs: pn.tabs.map(t => ({ path: t.path, sort: t.sort, view: t.view })) })) };
+  const st = { v: 1, act: S.act, cfg: S.cfg, hot: S.hot, recent: S.recent, colors: S.colors, folders: S.folders, look: S.look, side: S.side, panels: S.panels.map(pn => ({ ti: pn.ti, tabs: pn.tabs.map(t => { const l = t.mode && S.cfg.perDir ? lookOf({ ...t, mode: null }) : t; return { path: t.path, sort: l.sort, view: l.view }; }) })) };
   api.call('save_state', { json: JSON.stringify(st) }).catch(() => {});
 }, 400); }
 
@@ -104,7 +129,7 @@ async function go(p, path, focus, fromHist) {
   const t = tabOf(p); path = norm(path); let items;
   try { items = await api.call('list_dir', { path }); } catch (er) { island(String(er)); return false; }
   for (const x of items) x.p = path;
-  Object.assign(t, { path, items, mode: null, virt: [], top: 0, cur: 0, err: null, anim: true }); t.lid++; t.sel.clear();
+  Object.assign(t, { path, items, mode: null, virt: [], top: 0, cur: 0, err: null, anim: true }); t.lid++; t.sel.clear(); useLook(t); $$('.panel')[p]._tab = null;
   if (!fromHist) { t.hist = t.hist.slice(0, t.hp + 1); if (t.hist[t.hp] !== path) { t.hist.push(path); if (t.hist.length > 60) t.hist.shift(); t.hp = t.hist.length - 1; } }
   build(t); if (focus) { const i = t.e.findIndex(x => !x.up && x.n === focus); if (i >= 0) t.cur = i; }
   S.recent.dirs = [path, ...S.recent.dirs.filter(x => x.toLowerCase() !== path.toLowerCase())].slice(0, 10);
@@ -112,7 +137,7 @@ async function go(p, path, focus, fromHist) {
   if (S.cfg.dirSize === 'auto') cancelJobs();
   renderPanel(p); renderSide(); renderQV(); showPrompt(); autoSize(); save(); return true;
 }
-function up(p) { const t = tabOf(p); if (t.mode) { t.mode = null; t.virt = []; t.cur = 0; return load(p, t); } const par = parent(t.path); if (par !== null) go(p, par, base(t.path)); }
+function up(p) { const t = tabOf(p); if (t.mode) { t.mode = null; t.virt = []; t.cur = 0; t.top = 0; useLook(t); $$('.panel')[p]._tab = null; return load(p, t); } const par = parent(t.path); if (par !== null) go(p, par, base(t.path)); }
 async function openArg(path) { if (/^shell:RecycleBinFolder$|645FF040-5081-101B-9F08-00AA002F954E/i.test(path.trim())) return trash(); path = norm(path); try { await api.call('list_dir', { path }); go(S.act, path); } catch (e) { const par = parent(path); if (par) go(S.act, par, base(path)); } }
 function histStep(d) { const t = A(), i = t.hp + d; if (i < 0 || i >= t.hist.length) return; t.hp = i; go(S.act, t.hist[i], null, true); }
 
@@ -149,8 +174,18 @@ function geo(t, box) {
   const per = Math.max(1, Math.floor(W / v.w)), cw = Math.floor(W / per), ch = big(t.view) ? v.ic + 78 : t.view === 'tiles' ? 66 : rh; return { per, cw, ch, w: cw - 4, h: ch - (t.view === 'small' ? 0 : 4) };
 }
 const cellXY = (g, i) => g.col ? [Math.floor(i / g.lines) * g.cw, (i % g.lines) * g.ch] : [(i % g.per) * g.cw, Math.floor(i / g.per) * g.ch];
-function setView(v, p = S.act) { const t = tabOf(p); if (t.view === v) return; t.view = v; t.top = 0; t.anim = true; $$('.panel')[p]._tab = null; renderPanel(p); save(); }
-function viewMenu(p) { const t = tabOf(p); pick({ anchor: $('[data-view]', $$('.panel')[p]), title: L(354), items: VIEW_IDS.map(v => ({ label: L(VIEWS[v].n), icon: 'v_' + v, key: String(VIEWS[v].k), hint: 'Ctrl+Shift+' + VIEWS[v].k, cur: t.view === v, run() { setView(v, p); } })) }); }
+function setView(v, p = S.act) { const t = tabOf(p); if (t.view === v) return; t.view = v; t.top = 0; t.anim = true; $$('.panel')[p]._tab = null; keepLook(t); renderPanel(p); save(); }
+function viewMenu(p) { const t = tabOf(p); pick({ anchor: $('[data-view]', $$('.panel')[p]), title: L(354), items: VIEW_IDS.map(v => ({ label: L(VIEWS[v].n), icon: 'v_' + v, key: String(VIEWS[v].k), hint: 'Ctrl+Shift+' + VIEWS[v].k, cur: t.view === v, run() { setView(v, p); } })).concat(lookItems(p)) }); }
+/* What else can be done with the look of this folder: lend it to the folders inside, make it the default, forget it. */
+function lookItems(p) {
+  const t = tabOf(p); if (!S.cfg.perDir || t.mode) return []; const k = t.path.toLowerCase(), own = S.folders[k], sub = own && own.sub;
+  const again = () => { useLook(t); t.top = 0; t.anim = true; $$('.panel')[p]._tab = null; build(t); renderPanel(p); save(); };
+  return [{ sep: 1 }, { icon: 'folderp', label: sub ? T('Не поширювати на вкладені папки', 'Stop using it for the folders inside') : T('Так само у вкладених папках', 'Same for the folders inside'), run() {
+      if (sub) { keepLook(t, { sub: 0 }); island(T('Вкладені папки знову мають власний вигляд', 'The folders inside have their own look again')); }
+      else { const pre = k.endsWith('\\') ? k : k + '\\'; for (const q of Object.keys(S.folders)) if (q !== k && q.startsWith(pre)) delete S.folders[q]; keepLook(t, { sub: 1 }); island(T('Вигляд і сортування поширено на вкладені папки', 'View and sorting now apply to the folders inside')); } save(); } },
+    { icon: 'star', label: T('Типово для всіх папок', 'Default for all folders'), run() { S.look = { view: t.view, sort: { ...t.sort } }; save(); island(T('Так відкриватимуться папки, де ви нічого не змінювали', 'Folders you have not changed will open like this')); } },
+    ...(own ? [{ icon: 'back', label: T('Скинути для цієї папки', 'Reset this folder'), run() { delete S.folders[k]; again(); } }] : [])];
+}
 /* File icons as Windows assigns them. Asked for in small batches, only for rows on screen, and kept for the session.
    Programs and shortcuts have an icon of their own; other files share one per type. Folders always get the app's own icon. */
 const ICO = new Map(), icoQ = new Map(); let icoT = 0;
@@ -450,7 +485,7 @@ function edit() { const e = targets(A())[0]; if (!e || e.d) return; api.call('ru
 const T = (uk, en) => LANG === 'en' ? en : uk; let opN = 0;
 const moved = ops => ops.length && ops.every(o => o.kind === 'move');
 async function fop(ops, o = {}) {
-  if (!ops.length) return false; let merged = [], done = true;
+  if (!ops.length) return false; let merged = [], done = true; const ops0 = ops;
   const files = ops.filter(x => x.kind === 'copy' || x.kind === 'move');
   if (files.length && !o.replace) {
     const kind = files[0].kind; let plan; try { plan = await api.call('file_plan', { items: files, moving: kind === 'move' }); } catch (er) { fail(er); return false; }
@@ -462,6 +497,7 @@ async function fop(ops, o = {}) {
     }
   } else if (o.replace) ops = ops.map(x => ({ ...x, replace: true }));
   if (ops.length || merged.length) done = await runOp(ops, merged, !!o.recycle);
+  if (done) moveLooks(ops0.filter(x => x.kind === 'move' || x.kind === 'rename').map(x => [x.src, x.kind === 'move' ? join(x.dst, x.name || base(x.src)) : join(parent(x.src), x.name)]));
   A().sel.clear(); await Promise.all([reload(0), reload(1)]); refreshDrives(); return done;
 }
 async function runOp(ops, merged, recycle) {
@@ -565,7 +601,7 @@ function toggleSel(i, move) { const t = A(), e = t.e[i]; if (e && !e.up) { const
 let TRASH = null;   // the last list read: shown at once on the next opening, then refreshed
 async function trash(p = S.act) {
   const t = tabOf(p), t0 = performance.now();
-  Object.assign(t, { virt: TRASH || [], mode: 'trash', cur: 0, top: 0, anim: true, busy: true }); const id = ++t.lid; t.sel.clear(); if (t.sort.k === 'name') t.sort = { k: 'date', d: -1 };
+  Object.assign(t, { virt: TRASH || [], mode: 'trash', cur: 0, top: 0, anim: true, busy: true }); const id = ++t.lid; t.sel.clear(); $$('.panel')[p]._tab = null; if (S.cfg.perDir) useLook(t); else if (t.sort.k === 'name') t.sort = { k: 'date', d: -1 };
   build(t); qsClose(); renderPanel(p); renderQV();
   let v; try { v = await api.call('trash_list'); } catch (er) { t.busy = false; return fail(er); }
   TRASH = v; if (t.lid !== id || t.mode !== 'trash') return; t.busy = false; t.virt = v; build(t); if (tabOf(p) === t) { renderPanel(p); renderQV(); }
@@ -618,7 +654,7 @@ function mrename() {
     html: `<div class="fld" style="grid-template-columns:130px 1fr 130px 1fr;margin-bottom:12px"><label>${L(115)}</label><input class="in" id="m1" value="[N]"><label>${L(116)}</label><input class="in" id="m2" value="[E]"><label>${L(117)}</label><input class="in" id="m3"><label>${L(118)}</label><input class="in" id="m4"><label>${L(119)}</label><input class="in" id="m5" value="1"><label>${L(120)}</label><input class="in" id="m6" value="2"></div><div class="hint" style="margin:0 0 8px">${L(121)}</div><div id="mp" style="max-height:260px;overflow:auto"></div>`,
     init(el) { el.addEventListener('input', () => calc(el)); calc(el); },
     onOk(el) { if (el._bad) { island(L(122)); return false; } const pairs = src.map((e, i) => [full(e), join(e.p, el._out[i])]).filter(([a, b]) => a !== b);
-      api.call('rename_many', { pairs }).then(errs => { island(errs.length ? `${L(123)} ${errs.length}. ${errs[0]}` : L(124) + pairs.length); t.sel.clear(); reload(0); reload(1); }).catch(fail); } });
+      api.call('rename_many', { pairs }).then(errs => { if (!errs.length) moveLooks(pairs); island(errs.length ? `${L(123)} ${errs.length}. ${errs[0]}` : L(124) + pairs.length); t.sel.clear(); reload(0); reload(1); }).catch(fail); } });
 }
 function compare() {
   const a = A(), b = O(); if (a.mode || b.mode) return island(L(125)); a.sel.clear(); b.sel.clear();
@@ -694,7 +730,7 @@ function settings() {
   dlg({ title: L(153), cls: 'set', ok: '', cancel: L(154), focus: false, html: `<div style="margin-bottom:14px">${seg('tabsel', [['0', L(43)], ['1', L(40)], ['2', L(186)], ['3', L(187)], ['4', LANG === 'en' ? 'About' : 'Про програму']], '0')}</div>
    <div class="pages"><div class="track">
    <div class="fld page"><label>${LANG === 'en' ? 'Language' : 'Мова'}</label>${seg('c-lang', [['uk', 'Українська'], ['en', 'English']], LANG)}<label>${L(155)}</label>${seg('c-theme', [['auto', L(188)], ['light', L(189)], ['dark', L(190)]], c.theme)}<label>${L(156)}</label>${yn('c-color', c.color, L(199), L(200))}<label>${L(157)}</label>${seg('c-glass', [['acrylic', L(157)], ['blur', L(193)], ['mica', 'Mica'], ['none', L(194)]], c.glass)}<label>${L(158)}</label><input type="range" id="c-alpha" min="0" max="100" value="${c.alpha}"><label></label><span class="hint" style="margin:-6px 0 0">${L(159)}</span><label>${L(326)}</label>${seg('c-panes', [['two', L(327)], ['one', L(328)]], c.panes)}<label>${L(160)}</label>${seg('c-dense', [['normal', L(195)], ['compact', L(196)]], c.dense)}<label>${L(322)}</label>${seg('c-icons', [['system', L(323)], ['line', L(324)]], c.icons)}<label>${L(343)}</label>${yn('c-fresh', c.fresh, L(344), L(345))}<label>${L(318)}</label>${seg('c-selmark', [['text', L(319)], ['fill', L(320)]], c.selmark)}<label>${L(161)}</label>${yn('c-side', c.side, L(197), L(198))}<label>${L(162)}</label>${yn('c-cmd', c.cmd, L(197), L(198))}<label>${L(163)}</label>${yn('c-fk', c.fk, L(197), L(198))}<label>${L(164)}</label>${yn('c-motion', c.motion, L(199), L(200))}</div>
-   <div class="fld page"><label>${L(165)}</label>${yn('c-hidden', c.hidden, L(201), L(202))}<label>${L(166)}</label>${yn('c-system', c.system, L(201), L(202))}<label>${L(167)}</label>${seg('c-dirSize', [['off', L(203)], ['manual', L(204)], ['auto', L(205)]], c.dirSize)}<label>${L(168)}</label>${seg('c-units', [['1024', L(206)], ['1000', L(207)]], c.units)}<label>${L(169)}</label>${yn('c-dirsFirst', c.dirsFirst, L(208), L(209))}<label>${L(170)}</label>${seg('c-date', [['dmy', '27.12.2026'], ['iso', '2026-12-27']], c.date)}</div>
+   <div class="fld page"><label>${L(165)}</label>${yn('c-hidden', c.hidden, L(201), L(202))}<label>${L(166)}</label>${yn('c-system', c.system, L(201), L(202))}<label>${L(167)}</label>${seg('c-dirSize', [['off', L(203)], ['manual', L(204)], ['auto', L(205)]], c.dirSize)}<label>${L(168)}</label>${seg('c-units', [['1024', L(206)], ['1000', L(207)]], c.units)}<label>${L(169)}</label>${yn('c-dirsFirst', c.dirsFirst, L(208), L(209))}<label>${L(170)}</label>${seg('c-date', [['dmy', '27.12.2026'], ['iso', '2026-12-27']], c.date)}<label>${T('Вигляд і сортування', 'View and sorting')}</label>${yn('c-perDir', c.perDir, T('Кожна папка памʼятає свої', 'Each folder keeps its own'), T('Одні на вкладку', 'One per tab'))}<label>${T('Папки із фото', 'Photo folders')}</label>${yn('c-photo', c.photo, T('Великі значки', 'Large icons'), T('Як усі', 'Like the rest'))}</div>
    <div class="fld page"><label>${L(171)}</label>${seg('c-qs', [['letters', L(210)], ['cmd', L(211)]], c.qs)}<label>${L(172)}</label>${seg('c-rclick', [['menu', L(212)], ['select', L(213)]], c.rclick)}<label>${L(173)}</label>${yn('c-recycle', c.recycle, L(214), L(215))}<label>${L(174)}</label>${yn('c-confirmDel', c.confirmDel)}<label>${L(175)}</label><input class="in" id="c-editor" value="${esc(c.editor)}" placeholder="${L(176)}"></div>
    <div class="fld page"><label>${L(177)}</label>${yn('c-tray', c.tray, L(216), L(217))}<label>${L(178)}</label>${seg('c-auto', [['1', L(218)], ['0', L(152)]], 0)}<label>${L(179)}</label>${seg('c-deffm', [['1', L(151)], ['0', L(152)]], 0)}<label>${L(180)}</label>${seg('c-wine', [['1', L(151)], ['0', L(152)]], 0)}<label></label><span class="hint" style="margin:-4px 0 0">${L(181)}</span><label></label><span><button class="pill" id="fmtest">${LANG === 'en' ? 'Test…' : 'Перевірити…'}</button></span><label>${L(182)}</label><span>${ARCH ? esc(ARCH.name) + L(219) : L(136)}</span><label>${L(183)}</label><span id="ver">…</span><label>${L(184)}</label><span>%LocalAppData%\\SpaceExplore\\state.json</span><label></label><span class="hint" style="margin:0">${L(185)}</span></div>
    <div class="fld page"><label></label><div style="display:flex;align-items:center;gap:12px;margin-bottom:4px"><span class="logo" style="color:var(--acc)">${LOGO.replace('width="24" height="24"', 'width="38" height="38"')}</span><b style="font-size:17px">Space.explore</b></div>
@@ -744,7 +780,7 @@ function tabNew() { const pn = S.panels[S.act], t = A(), n = newTab(t.path); n.s
 function tabClose(p = S.act, i) { const pn = S.panels[p]; if (pn.tabs.length < 2) return island(L(228)); i = i == null ? pn.ti : i; pn.tabs.splice(i, 1); pn.ti = Math.min(pn.ti > i ? pn.ti - 1 : pn.ti, pn.tabs.length - 1); switchTab(p); }
 function switchTab(p) { const t = tabOf(p); t.anim = true; $$('.panel')[p]._tab = null; api.call('watch', { panel: p, path: t.path }).catch(() => {}); render(); load(p, t); save(); }
 function tabStep(d) { const pn = S.panels[S.act]; pn.ti = (pn.ti + d + pn.tabs.length) % pn.tabs.length; switchTab(S.act); }
-function sortBy(k, p = S.act) { const t = tabOf(p); t.sort = t.sort.k === k ? { k, d: -t.sort.d } : { k, d: k === 'name' || k === 'ext' ? 1 : -1 }; build(t); renderPanel(p); save(); }
+function sortBy(k, p = S.act) { const t = tabOf(p); t.sort = t.sort.k === k ? { k, d: -t.sort.d } : { k, d: k === 'name' || k === 'ext' ? 1 : -1 }; keepLook(t); build(t); renderPanel(p); save(); }
 function runCmdLine(v) { const t = A(); v = v.trim(); if (!v) return; const m = v.match(/^cd\s+(.+)$/i);
   if (m || /^[a-zA-Z]:\\?$/.test(v) || v === '..' || v.startsWith('\\\\')) go(S.act, resolvePath(m ? m[1] : v, t.path)); else api.call('run_cmd', { command: v, cwd: t.path }).catch(fail); }
 function help() { const g = {}; CMDS.filter(c => c.keys).forEach(c => (g[c.cat] = g[c.cat] || []).push(c)); dlg({ title: L(229), cls: 'wide', ok: '', cancel: L(69), html: `<div class="keys">${Object.keys(g).map(k => `<h5>${k}</h5>` + g[k].map(c => `<div><span>${esc(c.title)}</span><b>${esc(c.keys)}</b></div>`).join('')).join('')}</div>` }); }
@@ -1036,8 +1072,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyCfg);
 /* ═════════ startup ═════════ */
 (async function start() {
   let st = null; try { st = JSON.parse(await api.call('load_state') || 'null'); } catch (e) { /* first run */ }
-  if (st) { Object.assign(S.cfg, st.cfg || {}); if (S.cfg.logo) { if (S.cfg.logo === 'mono' && !(st.cfg && 'color' in st.cfg)) S.cfg.color = false; delete S.cfg.logo; } S.hot = st.hot || []; S.recent = st.recent || S.recent; S.colors = st.colors || {}; S.act = st.act ? 1 : 0; if (st.side) { Object.assign(S.side, st.side); for (const k of Object.keys(SECT)) if (!S.side.order.includes(k)) S.side.order.push(k); }
-    (st.panels || []).slice(0, 2).forEach((pn, i) => { S.panels[i].tabs = (pn.tabs || []).map(x => Object.assign(newTab(x.path), { sort: x.sort || { k: 'name', d: 1 }, view: VIEWS[x.view] ? x.view : 'full' })); S.panels[i].ti = Math.min(pn.ti || 0, Math.max(0, S.panels[i].tabs.length - 1)); }); }
+  if (st) { Object.assign(S.cfg, st.cfg || {}); if (S.cfg.logo) { if (S.cfg.logo === 'mono' && !(st.cfg && 'color' in st.cfg)) S.cfg.color = false; delete S.cfg.logo; } S.hot = st.hot || []; S.recent = st.recent || S.recent; S.colors = st.colors || {}; S.folders = st.folders || {}; S.look = st.look || null; S.act = st.act ? 1 : 0; if (st.side) { Object.assign(S.side, st.side); for (const k of Object.keys(SECT)) if (!S.side.order.includes(k)) S.side.order.push(k); }
+    (st.panels || []).slice(0, 2).forEach((pn, i) => { S.panels[i].tabs = (pn.tabs || []).map(x => Object.assign(newTab(x.path), { sort: x.sort || { k: 'name', d: 1 }, view: VIEWS[x.view] ? x.view : 'full' })); S.panels[i].ti = Math.min(pn.ti || 0, Math.max(0, S.panels[i].tabs.length - 1)); });
+    if (!st.folders) S.panels.forEach(pn => pn.tabs.forEach(t => { if (t.view !== 'full' || t.sort.k !== 'name' || t.sort.d < 0) keepLook(t); })); }   // the first start of a version that remembers
   if (st && st.cfg && st.cfg.lang && st.cfg.lang !== LANG && !sessionStorage.getItem('se-lang-sync')) { try { localStorage.setItem('se-lang', st.cfg.lang); sessionStorage.setItem('se-lang-sync', '1'); } catch (e) { /* no storage */ } return location.reload(); }
   S.cfg.lang = LANG; api.call('set_lang', { en: LANG === 'en' }).catch(() => {}); document.documentElement.lang = LANG;
   $('#cmdi').placeholder = LANG === 'en' ? 'command or path — Ctrl+↓' : 'команда або шлях — Ctrl+↓';
@@ -1081,5 +1118,5 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyCfg);
   if (!st) setTimeout(() => island(L(309)), 600);
 })();
 
-window.__gc = { S, tabOf, UI, A };
+window.__gc = { S, tabOf, UI, A, go, trash, photos, moveLooks };
 })();
