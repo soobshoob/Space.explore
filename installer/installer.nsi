@@ -72,6 +72,8 @@ Section "$(SecApp)" SEC_APP
   Sleep 400
   SetOutPath "$INSTDIR"
   File "${SRC}\${EXE}"
+  File "/oname=LICENSE.txt" "..\LICENSE.md"
+  File "/oname=NOTICE.txt" "..\NOTICE.md"
   File /nonfatal "${SRC}\WebView2Loader.dll"   ; present only in builds that load WebView2 from a separate file
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
@@ -136,6 +138,8 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\NOTICE.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNKEY}"

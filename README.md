@@ -10,6 +10,7 @@
   <a href="https://github.com/soobshoob/space.explore/releases/latest"><b>Завантажити · Download</b></a>
   &nbsp;·&nbsp; <a href="#українською">Українською</a>
   &nbsp;·&nbsp; <a href="#english">English</a>
+  &nbsp;·&nbsp; <a href="MANIFESTO.md">Маніфест · Manifesto</a>
 </p>
 
 ![Space.explore](docs/screenshot.png)
@@ -20,9 +21,11 @@
 
 ## Українською
 
-Логіка й клавіші Total Commander, вигляд родини Space (разом зі Space.pdf і Space.desk). Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Провідник не замінює, якщо ви самі цього не ввімкнете.
+Логіка й клавіші Total Commander, вигляд родини Space (разом зі [Space.desk](https://github.com/soobshoob/Space.desk), [Space.pdf](https://github.com/soobshoob/Space.pdf) і [Space.tools](https://github.com/soobshoob/Backpack)). Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Провідник не замінює, якщо ви самі цього не ввімкнете.
 
-**Стан:** версія 0.4.5, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
+Це **персоналізована програма**: її написав ШІ за словами однієї людини. Беріть, змінюйте й роздавайте як завгодно, лише не з комерційною метою. Чому так — у [маніфесті](MANIFESTO.md).
+
+**Стан:** версія 0.5.0, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
 
 ### Встановлення
 
@@ -66,13 +69,19 @@ F1 показує всі клавіші.
 | `app/src/main.rs` | вікно, трей, команди для інтерфейсу |
 | `app/ui/` | інтерфейс; параметри зберігаються в `%LocalAppData%\SpaceExplore\state.json` |
 
+### Ліцензія
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): вільно для будь-якого некомерційного користування, з правом змінювати й поширювати. Комерційне використання заборонене. Чужі складники — у [NOTICE.md](NOTICE.md).
+
 ---
 
 ## English
 
-The logic and keys of Total Commander, the look of the Space family (next to Space.pdf and Space.desk). Rust core, Tauri 2 window, no UI framework. It does not replace File Explorer unless you turn that on yourself.
+The logic and keys of Total Commander, the look of the Space family (next to [Space.desk](https://github.com/soobshoob/Space.desk), [Space.pdf](https://github.com/soobshoob/Space.pdf) and [Space.tools](https://github.com/soobshoob/Backpack)). Rust core, Tauri 2 window, no UI framework. It does not replace File Explorer unless you turn that on yourself.
 
-**Status:** version 0.4.5, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
+This is a **personal program**: an AI wrote it from one person's words. Take it, change it and pass it on however you like, just not commercially. Why — in the [manifesto](MANIFESTO.md).
+
+**Status:** version 0.5.0, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
 
 ### Install
 
@@ -108,3 +117,7 @@ Entering an archive as a folder, a folder tree, FTP.
 You need Rust and Visual Studio Build Tools (C++). In `app`: `cargo build --release`, or `build.cmd` in the root. Installer: `makensis -DVERSION=x.y.z installer\installer.nsi` (NSIS 3).
 
 The interface opens in a browser without building: `app/ui/index.html` runs on a sample folder tree and touches no drives.
+
+### License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial use, including changing and sharing it. Commercial use is not allowed. Parts by other authors are listed in [NOTICE.md](NOTICE.md).

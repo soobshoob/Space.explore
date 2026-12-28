@@ -411,13 +411,17 @@ async fn fm_test(window: WebviewWindow) -> R<Vec<shell::Check>> {
     let h = hwnd(&window);
     blocking(move || Ok(shell::self_test(h))).await
 }
+/// Drawn for its small size: a large picture scaled down by Windows gets ragged edges.
+fn tray_icon(mono: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    tauri::image::Image::from_bytes(if mono { include_bytes!("../icons/tray-mono.png") } else { include_bytes!("../icons/tray.png") })
+}
 /// Window and tray icon. The file's own icon in File Explorer does not change.
 #[tauri::command]
 fn set_icon(app: AppHandle, window: WebviewWindow, mono: bool) -> R<()> {
     let bytes: &[u8] = if mono { include_bytes!("../icons/icon-mono.png") } else { include_bytes!("../icons/icon.png") };
     let img = tauri::image::Image::from_bytes(bytes).map_err(e)?;
     if let Some(tray) = app.tray_by_id("main") {
-        let _ = tray.set_icon(Some(img.clone()));
+        let _ = tray.set_icon(Some(tray_icon(mono).map_err(e)?));
     }
     window.set_icon(img).map_err(e)
 }
@@ -630,8 +634,8 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", shell::tr("Вихід", "Quit"), true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main").tooltip("Space.explore").menu(&menu).show_menu_on_left_click(false);
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
+            if let Ok(icon) = tray_icon(false) {
+                tray = tray.icon(icon);
             }
             tray.on_menu_event(|app, ev| match ev.id.as_ref() {
                 "show" => show_main(app),
