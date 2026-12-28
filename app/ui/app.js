@@ -137,7 +137,7 @@ const rowH = () => S.cfg.dense === 'compact' ? 25 : 30, COLW = 250;
    Programs and shortcuts have an icon of their own; other files share one per type. Folders always get the app's own icon. */
 const ICO = new Map(), icoQ = new Map(); let icoT = 0;
 const OWN_ICON = /^(exe|lnk|ico|cur|ani|scr|url|appref-ms)$/;
-const sysIcons = () => S.cfg.icons === 'system' && S.cfg.color;
+const sysIcons = () => S.cfg.icons === 'system';
 function icoFlush() {
   icoT = 0; const items = [...icoQ.values()].slice(0, 80); if (!items.length) return; items.forEach(x => icoQ.delete(x.key));
   api.call('file_icons', { items }).then(res => {
@@ -515,7 +515,7 @@ async function fmTest() {
 }
 function settings() {
   const c = S.cfg, yn = (id, v, a = L(151), b = L(152)) => seg(id, [['1', a], ['0', b]], v ? 1 : 0);
-  dlg({ title: L(153), ok: '', cancel: L(154), focus: false, html: `<div style="margin-bottom:14px">${seg('tabsel', [['0', L(43)], ['1', L(40)], ['2', L(186)], ['3', L(187)], ['4', LANG === 'en' ? 'About' : 'Про програму']], '0')}</div>
+  dlg({ title: L(153), cls: 'set', ok: '', cancel: L(154), focus: false, html: `<div style="margin-bottom:14px">${seg('tabsel', [['0', L(43)], ['1', L(40)], ['2', L(186)], ['3', L(187)], ['4', LANG === 'en' ? 'About' : 'Про програму']], '0')}</div>
    <div class="pages"><div class="track">
    <div class="fld page"><label>${LANG === 'en' ? 'Language' : 'Мова'}</label>${seg('c-lang', [['uk', 'Українська'], ['en', 'English']], LANG)}<label>${L(155)}</label>${seg('c-theme', [['auto', L(188)], ['light', L(189)], ['dark', L(190)]], c.theme)}<label>${L(156)}</label>${yn('c-color', c.color, L(199), L(200))}<label>${L(157)}</label>${seg('c-glass', [['acrylic', L(157)], ['blur', L(193)], ['mica', 'Mica'], ['none', L(194)]], c.glass)}<label>${L(158)}</label><input type="range" id="c-alpha" min="0" max="100" value="${c.alpha}"><label></label><span class="hint" style="margin:-6px 0 0">${L(159)}</span><label>${L(160)}</label>${seg('c-dense', [['normal', L(195)], ['compact', L(196)]], c.dense)}<label>${L(322)}</label>${seg('c-icons', [['system', L(323)], ['line', L(324)]], c.icons)}<label>${L(318)}</label>${seg('c-selmark', [['text', L(319)], ['fill', L(320)]], c.selmark)}<label>${L(161)}</label>${yn('c-side', c.side, L(197), L(198))}<label>${L(162)}</label>${yn('c-cmd', c.cmd, L(197), L(198))}<label>${L(163)}</label>${yn('c-fk', c.fk, L(197), L(198))}<label>${L(164)}</label>${yn('c-motion', c.motion, L(199), L(200))}</div>
    <div class="fld page"><label>${L(165)}</label>${yn('c-hidden', c.hidden, L(201), L(202))}<label>${L(166)}</label>${yn('c-system', c.system, L(201), L(202))}<label>${L(167)}</label>${seg('c-dirSize', [['off', L(203)], ['manual', L(204)], ['auto', L(205)]], c.dirSize)}<label>${L(168)}</label>${seg('c-units', [['1024', L(206)], ['1000', L(207)]], c.units)}<label>${L(169)}</label>${yn('c-dirsFirst', c.dirsFirst, L(208), L(209))}<label>${L(170)}</label>${seg('c-date', [['dmy', '27.12.2026'], ['iso', '2026-12-27']], c.date)}</div>
