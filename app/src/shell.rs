@@ -112,6 +112,9 @@ pub struct OpState {
     failed: std::sync::Mutex<Vec<Failure>>,
     /// Set when an item cannot go to the Recycle Bin: nothing is deleted for good without asking.
     no_bin: std::sync::Mutex<Option<String>>,
+    /// What was asked for (lowercase paths) and what became of it: (old path, new path). Undo is built from this.
+    want: std::sync::Mutex<std::collections::HashSet<String>>,
+    made: std::sync::Mutex<Vec<(String, String)>>,
 }
 #[derive(Serialize, Clone)]
 pub struct Failure {
@@ -123,6 +126,7 @@ pub struct OpResult {
     cancelled: bool,
     failed: Vec<Failure>,
     no_bin: Option<String>,
+    made: Vec<(String, String)>,
 }
 type Report = std::sync::Arc<dyn Fn(f64, &str) + Send + Sync>;
 
@@ -162,6 +166,20 @@ impl Sink {
         }
         self.go()
     }
+    /// The same, and remembers where the item is now.
+    fn post_made(&self, it: &windows::core::Ref<IShellItem>, hr: windows::core::HRESULT, new: &windows::core::Ref<IShellItem>) -> windows::core::Result<()> {
+        if hr.is_ok() {
+            let (seen, before) = (item_path(it), self.now.lock().unwrap().clone());
+            let want = self.state.want.lock().unwrap();
+            if let Some(old) = [seen, before].into_iter().find(|p| want.contains(&p.to_lowercase())) {
+                let new = item_path(new);
+                if !new.is_empty() {
+                    self.state.made.lock().unwrap().push((old, new));
+                }
+            }
+        }
+        self.post(it, hr)
+    }
 }
 /// The copy engine's codes in words; for the rest, what Windows says.
 fn why(hr: windows::core::HRESULT) -> String {
@@ -194,20 +212,20 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PreRenameItem(&self, _: u32, it: Sh, _: &PCWSTR) -> Res {
         self.pre(&it)
     }
-    fn PostRenameItem(&self, _: u32, it: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
-        self.post(&it, hr)
+    fn PostRenameItem(&self, _: u32, it: Sh, _: &PCWSTR, hr: HRESULT, new: Sh) -> Res {
+        self.post_made(&it, hr, &new)
     }
     fn PreMoveItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR) -> Res {
         self.pre(&it)
     }
-    fn PostMoveItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
-        self.post(&it, hr)
+    fn PostMoveItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, new: Sh) -> Res {
+        self.post_made(&it, hr, &new)
     }
     fn PreCopyItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR) -> Res {
         self.pre(&it)
     }
-    fn PostCopyItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
-        self.post(&it, hr)
+    fn PostCopyItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, new: Sh) -> Res {
+        self.post_made(&it, hr, &new)
     }
     fn PreDeleteItem(&self, flags: u32, it: Sh) -> Res {
         // Without this flag the item would be destroyed instead of recycled (a network drive, a file larger than the bin).
@@ -249,6 +267,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
 pub fn file_op(owner: isize, ops: &[Op], recycle: bool, merged: &[String], state: std::sync::Arc<OpState>, report: Report) -> R<OpResult> {
     let (over, plain): (Vec<&Op>, Vec<&Op>) = ops.iter().partition(|o| o.replace);
     let share = plain.len() as f64 / ops.len().max(1) as f64;
+    *state.want.lock().unwrap() = ops.iter().map(|o| o.src.to_lowercase()).collect();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let mut result = Ok(());
@@ -273,7 +292,8 @@ pub fn file_op(owner: isize, ops: &[Op], recycle: bool, merged: &[String], state
                 let _ = std::fs::remove_dir(d); // only an empty folder goes
             }
         }
-        Ok(OpResult { cancelled, failed, no_bin })
+        let made = std::mem::take(&mut *state.made.lock().unwrap());
+        Ok(OpResult { cancelled, failed, no_bin, made })
     }
 }
 unsafe fn file_op_inner(owner: isize, ops: &[&Op], recycle: bool, replace: bool, sink: Sink) -> windows::core::Result<()> {
@@ -518,52 +538,69 @@ pub fn context_menu(owner: isize, paths: &[String], x: i32, y: i32, extended: bo
             let folder: IShellFolder = SHBindToParent(*first, None)?;
             let children: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| ILFindLastID(*p) as *const ITEMIDLIST).collect();
             let cm: IContextMenu = folder.GetUIObjectOf(hw(owner), &children, None)?;
-            let menu = CreatePopupMenu()?;
-            let flags = CMF_NORMAL | CMF_EXPLORE | if extended { CMF_EXTENDEDVERBS } else { 0 };
-            cm.QueryContextMenu(menu, 0, 1, 0x7FFF, flags).ok()?;
-            // Windows' own "Pin to Start" only works inside File Explorer's process: from here it silently does nothing.
-            {
-                use windows::Win32::UI::WindowsAndMessaging::{DeleteMenu, GetMenuItemCount, GetMenuItemID, MF_BYPOSITION};
-                let mut i = GetMenuItemCount(Some(menu)) - 1;
-                while i >= 0 {
-                    let id = GetMenuItemID(menu, i);
-                    if (1..=0x7FFF).contains(&id) {
-                        let mut verb = [0u16; 64];
-                        let named = cm.GetCommandString((id - 1) as usize, 4 /* GCS_VERBW */, None, windows::core::PSTR(verb.as_mut_ptr() as *mut u8), verb.len() as u32).is_ok();
-                        let len = verb.iter().position(|&c| c == 0).unwrap_or(0);
-                        if named && String::from_utf16_lossy(&verb[..len]).eq_ignore_ascii_case("pintostartscreen") {
-                            let _ = DeleteMenu(menu, i as u32, MF_BYPOSITION);
-                        }
-                    }
-                    i -= 1;
-                }
-            }
-            MENU2.with(|m| *m.borrow_mut() = cm.cast().ok());
-            MENU3.with(|m| *m.borrow_mut() = cm.cast().ok());
-            let _ = SetWindowSubclass(hw(owner), Some(menu_proc), 0x6C43, 0);
-            let _ = SetForegroundWindow(hw(owner));
-            let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, hw(owner), None).0;
-            let _ = RemoveWindowSubclass(hw(owner), Some(menu_proc), 0x6C43);
-            MENU2.with(|m| *m.borrow_mut() = None);
-            MENU3.with(|m| *m.borrow_mut() = None);
-            if cmd > 0 {
-                let info = CMINVOKECOMMANDINFO {
-                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                    hwnd: hw(owner),
-                    lpVerb: PCSTR((cmd - 1) as usize as *const u8),
-                    nShow: SW_SHOWNORMAL.0,
-                    ..Default::default()
-                };
-                let _ = cm.InvokeCommand(&info);
-            }
-            let _ = DestroyMenu(menu);
-            Ok(())
+            show_menu(owner, &cm, x, y, extended)
         })();
         for p in pidls {
             ILFree(Some(p as *const ITEMIDLIST));
         }
         result.map_err(|x| x.message())
     }
+}
+/// The Windows menu of a folder's empty area: New, Paste and what other programs add there.
+pub fn folder_menu(owner: isize, path: &str, x: i32, y: i32) -> R<()> {
+    unsafe {
+        let mut pidl = std::ptr::null_mut();
+        SHParseDisplayName(&HSTRING::from(path), None, &mut pidl, 0, None).map_err(|x| x.message())?;
+        let result = (|| -> windows::core::Result<()> {
+            let folder: IShellFolder = SHBindToObject(None, pidl, None)?;
+            let cm: IContextMenu = folder.CreateViewObject(hw(owner))?;
+            show_menu(owner, &cm, x, y, false)
+        })();
+        ILFree(Some(pidl as *const ITEMIDLIST));
+        result.map_err(|x| x.message())
+    }
+}
+unsafe fn show_menu(owner: isize, cm: &IContextMenu, x: i32, y: i32, extended: bool) -> windows::core::Result<()> {
+    let menu = CreatePopupMenu()?;
+    let flags = CMF_NORMAL | CMF_EXPLORE | if extended { CMF_EXTENDEDVERBS } else { 0 };
+    cm.QueryContextMenu(menu, 0, 1, 0x7FFF, flags).ok()?;
+    // Windows' own "Pin to Start" only works inside File Explorer's process: from here it silently does nothing.
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{DeleteMenu, GetMenuItemCount, GetMenuItemID, MF_BYPOSITION};
+        let mut i = GetMenuItemCount(Some(menu)) - 1;
+        while i >= 0 {
+            let id = GetMenuItemID(menu, i);
+            if (1..=0x7FFF).contains(&id) {
+                let mut verb = [0u16; 64];
+                let named = cm.GetCommandString((id - 1) as usize, 4 /* GCS_VERBW */, None, windows::core::PSTR(verb.as_mut_ptr() as *mut u8), verb.len() as u32).is_ok();
+                let len = verb.iter().position(|&c| c == 0).unwrap_or(0);
+                if named && String::from_utf16_lossy(&verb[..len]).eq_ignore_ascii_case("pintostartscreen") {
+                    let _ = DeleteMenu(menu, i as u32, MF_BYPOSITION);
+                }
+            }
+            i -= 1;
+        }
+    }
+    MENU2.with(|m| *m.borrow_mut() = cm.cast().ok());
+    MENU3.with(|m| *m.borrow_mut() = cm.cast().ok());
+    let _ = SetWindowSubclass(hw(owner), Some(menu_proc), 0x6C43, 0);
+    let _ = SetForegroundWindow(hw(owner));
+    let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, hw(owner), None).0;
+    let _ = RemoveWindowSubclass(hw(owner), Some(menu_proc), 0x6C43);
+    MENU2.with(|m| *m.borrow_mut() = None);
+    MENU3.with(|m| *m.borrow_mut() = None);
+    if cmd > 0 {
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd: hw(owner),
+            lpVerb: PCSTR((cmd - 1) as usize as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let _ = cm.InvokeCommand(&info);
+    }
+    let _ = DestroyMenu(menu);
+    Ok(())
 }
 
 // ───── window backing ─────
@@ -831,10 +868,67 @@ pub fn migrate_old_name() {
     }
 }
 
-/// Empties the Recycle Bin; Windows asks for confirmation itself.
+/// Empties the Recycle Bin on every drive. The app has asked for confirmation beforehand.
 pub fn empty_bin(owner: isize) {
     unsafe {
-        let _ = SHEmptyRecycleBinW(Some(hw(owner)), PCWSTR::null(), 0);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = SHEmptyRecycleBinW(Some(hw(owner)), PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+        CoUninitialize();
+    }
+}
+
+/// The Properties window of Windows; for several items one window with their total size and shared attributes.
+pub fn properties(owner: isize, paths: &[String]) -> R<()> {
+    if let [one] = paths {
+        return execute(owner, one, "properties");
+    }
+    unsafe {
+        let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+        for p in paths {
+            let mut pidl = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null() {
+                pidls.push(pidl);
+            }
+        }
+        let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+        let result = (|| -> windows::core::Result<()> {
+            let items: IShellItemArray = SHCreateShellItemArrayFromIDLists(&list)?;
+            let data: windows::Win32::System::Com::IDataObject = items.BindToHandler(None, &BHID_DataObject)?;
+            SHMultiFileProperties(&data, 0)
+        })();
+        for p in pidls {
+            ILFree(Some(p as *const ITEMIDLIST));
+        }
+        result.map_err(|x| x.message())
+    }
+}
+
+/// What a text typed as an address means besides a plain path: %variables% and names such as shell:startup.
+/// Gives the folder on disk, or None for places that are not folders on disk.
+pub fn place(text: &str) -> Option<String> {
+    let mut text = text.trim().to_string();
+    let mut from = 0;
+    while let Some(a) = text[from..].find('%').map(|i| i + from) {
+        let Some(b) = text[a + 1..].find('%').map(|i| i + a + 1) else { break };
+        match std::env::var(&text[a + 1..b]) {
+            Ok(v) if b > a + 1 => {
+                text.replace_range(a..=b, &v);
+                from = a + v.len();
+            }
+            _ => from = b,
+        }
+    }
+    if !text.to_lowercase().starts_with("shell:") && !text.starts_with("::") {
+        return Some(text);
+    }
+    unsafe {
+        let mut pidl = std::ptr::null_mut();
+        SHParseDisplayName(&HSTRING::from(text.as_str()), None, &mut pidl, 0, None).ok()?;
+        let mut buf = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, &mut buf).as_bool();
+        ILFree(Some(pidl as *const ITEMIDLIST));
+        let path = String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)]);
+        (ok && !path.is_empty()).then_some(path)
     }
 }
 
@@ -1318,4 +1412,75 @@ pub fn shortcut_icons(ico: Option<&Path>) -> R<()> {
         }
     }
     Ok(())
+}
+
+/// Run on real Windows by .github/workflows/check.yml.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn op(kind: &str, src: &Path, dst: &Path, name: &str) -> Op {
+        Op { kind: kind.into(), src: src.to_string_lossy().into(), dst: dst.to_string_lossy().into(), name: name.into(), replace: false }
+    }
+    fn go(ops: &[Op], recycle: bool) -> OpResult {
+        let ops: Vec<Op> = ops.iter().map(|o| Op { kind: o.kind.clone(), src: o.src.clone(), dst: o.dst.clone(), name: o.name.clone(), replace: o.replace }).collect();
+        std::thread::spawn(move || file_op(0, &ops, recycle, &[], Default::default(), std::sync::Arc::new(|_, _| {}))).join().unwrap().unwrap()
+    }
+    fn bin() -> Vec<crate::core::Trashed> {
+        let roots: Vec<String> = drives().into_iter().filter(|d| d.kind == 3 && d.total > 0).map(|d| format!("{}\\", d.letter)).collect();
+        crate::core::trash_list(&roots)
+    }
+    /// One test, so that the steps do not disturb each other: they share the Recycle Bin.
+    #[test]
+    fn operations_report_what_undo_needs_and_the_bin_empties() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\")).join(format!("space-test-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("one.txt"), "1").unwrap();
+        std::fs::write(a.join("sub").join("deep.txt"), "2").unwrap();
+        std::fs::write(b.join("one.txt"), "other").unwrap();
+        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+
+        // copy next to a namesake: the report names the file that was really made; what lies inside a folder is not listed
+        let r = go(&[op("copy", &a.join("one.txt"), &b, ""), op("copy", &a.join("sub"), &b, "")], false);
+        assert!(r.failed.is_empty());
+        assert_eq!(r.made.len(), 2, "{:?}", r.made);
+        assert_eq!(r.made[0].0, s(a.join("one.txt")));
+        assert_ne!(r.made[0].1, s(b.join("one.txt")));
+        assert_eq!(std::fs::read_to_string(&r.made[0].1).unwrap(), "1", "{:?}", r.made);
+        assert_eq!(r.made[1].1, s(b.join("sub")));
+
+        let r = go(&[op("rename", &a.join("one.txt"), &a, "two.txt")], false);
+        assert_eq!(r.made, vec![(s(a.join("one.txt")), s(a.join("two.txt")))]);
+
+        std::fs::create_dir_all(root.join("c")).unwrap();
+        let r = go(&[op("move", &a.join("two.txt"), &root.join("c"), ""), op("move", &a.join("sub"), &root.join("c"), "")], false);
+        assert_eq!(r.made, vec![(s(a.join("two.txt")), s(root.join("c").join("two.txt"))), (s(a.join("sub")), s(root.join("c").join("sub")))]);
+
+        // to the bin, back from it as undo does, to the bin again, and empty
+        let gone = root.join("c").join("two.txt");
+        assert!(go(&[op("delete", &gone, &root, "")], true).failed.is_empty());
+        let hit = |list: Vec<crate::core::Trashed>| list.into_iter().find(|t| t.n == "two.txt" && t.p == s(root.join("c")));
+        let t = hit(bin()).expect("in the bin");
+        assert!(go(&[op("move", Path::new(&t.rid), Path::new(&t.p), &t.n)], false).failed.is_empty());
+        assert_eq!(std::fs::read_to_string(&gone).unwrap(), "1");
+        crate::core::trash_forget(&[t.rid]);
+        go(&[op("delete", &gone, &root, "")], true);
+        assert!(hit(bin()).is_some());
+        empty_bin(0);
+        assert_eq!(bin().len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn typed_places() {
+        with_com(|| {
+            assert_eq!(place("D:\\Work"), Some("D:\\Work".into()));
+            assert_eq!(place("100%"), Some("100%".into()));
+            assert_eq!(place("%nothing-like-this%\\x"), Some("%nothing-like-this%\\x".into()));
+            assert_eq!(place("%windir%\\System32").unwrap().to_lowercase(), format!("{}\\system32", std::env::var("windir").unwrap().to_lowercase()));
+            assert!(place("shell:startup").unwrap().ends_with("Startup"));
+            assert_eq!(place("shell:MyComputerFolder"), None);
+        });
+    }
 }

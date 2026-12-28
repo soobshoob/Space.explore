@@ -1,0 +1,12 @@
+# Runs the tests on real Windows: file operations, undo, the Recycle Bin. Publishes nothing.
+name: Check
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        working-directory: app
+        run: cargo test -- --nocapture

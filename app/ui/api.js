@@ -58,21 +58,21 @@ const api = (() => {
     file_plan: ({ items, moving }) => { const out = { items: [], clashes: [], merged: [], bad: [] }, todo = [...items]; while (todo.length) { const it = todo.shift(), name = it.name || base(it.src); if (/\$Recycle/.test(it.src)) { out.items.push(it); continue; } let dd; try { dd = node(it.dst); } catch (e) { out.items.push(it); continue; } const n = find(node(pdir(it.src)), base(it.src)), o = find(dd, name);
       if (!n) { out.bad.push(it.src); continue; } if (o === n) { if (!moving) out.items.push(it); continue; } if (!o) { out.items.push(it); continue; } if (n.d && o.d) { todo.unshift(...n.c.map(c => ({ src: it.src + '\\' + c.n, dst: it.dst + '\\' + name, name: '' }))); if (moving) out.merged.push(it.src); continue; } out.clashes.push({ src: it.src, dst: it.dst, name, s1: n.s, m1: n.m, s2: o.s, m2: o.m, mixed: !!n.d !== !!o.d }); } return out; },
     clipboard_files: () => window._clip || [[], false], clipboard_clear: () => { window._clip = null; }, drag_keys: () => window._keys || [false, false], still_there: ({ paths }) => paths.map(p => { try { return !!node(p); } catch (e) { return false; } }), op_cancel: () => null,
-    file_op: async ({ id, ops, merged }) => { log.push(['file_op', ops]); if (window._slow) for (let i = 1; i <= 10; i++) { await new Promise(r => setTimeout(r, window._slow)); (listeners['op-progress'] || []).forEach(f => f({ id, part: i / 10, path: ops[0] ? ops[0].src : '' })); }
-      if (window._fail) { const f = window._fail; window._fail = null; return { cancelled: false, no_bin: null, ...f }; } for (const o of ops) {
+    file_op: async ({ id, ops, merged, recycle: a_recycle }) => { log.push(['file_op', ops]); if (window._slow) for (let i = 1; i <= 10; i++) { await new Promise(r => setTimeout(r, window._slow)); (listeners['op-progress'] || []).forEach(f => f({ id, part: i / 10, path: ops[0] ? ops[0].src : '' })); }
+      if (window._fail) { const f = window._fail; window._fail = null; return { cancelled: false, no_bin: null, ...f }; } const made = []; for (const o of ops) {
       if (/\$Recycle\.Bin/.test(o.src)) { const i = BIN.findIndex(b => b.rid === o.src); if (i < 0) throw 'Немає в кошику: ' + o.src; const b = BIN.splice(i, 1)[0]; if (o.kind === 'move') ensure(o.dst).c.push(b.d ? D(o.name) : { ...F(o.name, b.s), m: b.m }); continue; }
       if (o.kind === 'new_dir') { ensure(o.dst + '\\' + o.name); continue; }
       const sd = node(pdir(o.src)), n = find(sd, base(o.src)); if (!n) throw 'Немає файлу: ' + o.src;
-      if (o.kind === 'delete') sd.c.splice(sd.c.indexOf(n), 1);
-      else if (o.kind === 'rename') n.n = o.name;
-      else { const dd = ensure(o.dst), name = o.name || n.n, old0 = find(dd, name), nm = old0 && !o.replace ? name.replace(/(\.[^.]*)?$/, ' (2)$1') : name, old = o.replace ? old0 : null; if (old === n) continue; if (old) dd.c.splice(dd.c.indexOf(old), 1); if (o.kind === 'move') { sd.c.splice(sd.c.indexOf(n), 1); n.n = nm; dd.c.push(n); } else { const c = clone(n); c.n = nm; dd.c.push(c); } }
-    } for (const m of (merged || []).slice().reverse()) { const d = node(pdir(m)), n = find(d, base(m)); if (n && !n.c.length) d.c.splice(d.c.indexOf(n), 1); } [0, 1].forEach(p => (listeners['fs-changed'] || []).forEach(f => setTimeout(() => f(p), 10))); return { cancelled: false, failed: [], no_bin: null }; },
+      if (o.kind === 'delete') { sd.c.splice(sd.c.indexOf(n), 1); if (a_recycle) BIN.push({ n: n.n, p: pdir(o.src), d: !!n.d, s: n.s || 0, m: Date.now(), a: 0, rid: 'C:\\$Recycle.Bin\\S-1\\$R' + Math.random().toString(36).slice(2, 8) }); }
+      else if (o.kind === 'rename') { n.n = o.name; made.push([o.src, pdir(o.src) + '\\' + o.name]); }
+      else { const dd = ensure(o.dst), name = o.name || n.n, old0 = find(dd, name), nm = old0 && !o.replace ? name.replace(/(\.[^.]*)?$/, ' (2)$1') : name, old = o.replace ? old0 : null; if (old === n) continue; if (old) dd.c.splice(dd.c.indexOf(old), 1); if (o.kind === 'move') { sd.c.splice(sd.c.indexOf(n), 1); n.n = nm; dd.c.push(n); made.push([o.src, o.dst.replace(/\\$/, '') + '\\' + nm]); } else { const c = clone(n); c.n = nm; dd.c.push(c); made.push([o.src, o.dst.replace(/\\$/, '') + '\\' + nm]); } }
+    } for (const m of (merged || []).slice().reverse()) { const d = node(pdir(m)), n = find(d, base(m)); if (n && !n.c.length) d.c.splice(d.c.indexOf(n), 1); } [0, 1].forEach(p => (listeners['fs-changed'] || []).forEach(f => setTimeout(() => f(p), 10))); return { cancelled: false, failed: [], no_bin: null, made }; },
     open_path: a => { log.push(['open_path', a]); },
     run_program: a => { log.push(['run_program', a]); },
     run_cmd: a => { log.push(['run_cmd', a]); },
     find_archiver: () => ({ name: 'NanaZip', gui: 'NanaZipG.exe', manager: 'NanaZip.exe' }),
     write_list: () => 'C:\\Temp\\list.lst',
-    shell_menu: a => { log.push(['shell_menu', a]); },
+    properties: a => { log.push(['properties', a]); }, folder_menu: a => { log.push(['folder_menu', a]); }, place: ({ text }) => /^shell:downloads$/i.test(text) ? 'C:\\Users\\User\\Downloads' : text.replace(/%userprofile%/i, 'C:\\Users\\User'), shell_menu: a => { log.push(['shell_menu', a]); },
     load_state: () => saved,
     save_state: ({ json }) => { saved = json; try { localStorage.setItem('gc-state', json); } catch (e) { /* no storage */ } },
     startup_path: () => null, set_close_to_tray: () => null, get_autostart: () => false, set_autostart: () => null,

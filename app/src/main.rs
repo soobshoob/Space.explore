@@ -146,6 +146,18 @@ fn open_path(window: WebviewWindow, path: String, verb: String) -> R<()> {
     shell::execute(hwnd(&window), &path, &verb)
 }
 #[tauri::command]
+fn properties(app: AppHandle, window: WebviewWindow, paths: Vec<String>) -> R<()> {
+    let h = hwnd(&window);
+    app.run_on_main_thread(move || {
+        let _ = shell::properties(h, &paths);
+    })
+    .map_err(e)
+}
+#[tauri::command]
+async fn place(text: String) -> R<Option<String>> {
+    blocking(move || Ok(shell::with_com(|| shell::place(&text)))).await
+}
+#[tauri::command]
 fn run_program(exe: String, args: Vec<String>, cwd: String) -> R<()> {
     shell::run_program(&exe, &args, &cwd)
 }
@@ -176,10 +188,22 @@ fn shell_menu(app: AppHandle, window: WebviewWindow, paths: Vec<String>, x: f64,
     })
     .map_err(e)
 }
-/// A File Explorer command by name on the given items: copy, cut, paste, link, rotate90, rotate270.
+/// The Windows menu of the folder itself, as on the empty area of a File Explorer window.
+#[tauri::command]
+fn folder_menu(app: AppHandle, window: WebviewWindow, path: String, x: f64, y: f64) -> R<()> {
+    let h = hwnd(&window);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window.inner_position().map_err(e)?;
+    let (sx, sy) = (pos.x + (x * scale) as i32, pos.y + (y * scale) as i32);
+    app.run_on_main_thread(move || {
+        let _ = shell::folder_menu(h, &path, sx, sy);
+    })
+    .map_err(e)
+}
+/// A File Explorer command by name on the given items: copy, cut, paste, link, rotate90, rotate270; on a drive: eject, format, disconnect.
 #[tauri::command]
 fn shell_verb(app: AppHandle, window: WebviewWindow, paths: Vec<String>, verb: String) -> R<()> {
-    const ALLOWED: [&str; 6] = ["copy", "cut", "paste", "link", "rotate90", "rotate270"];
+    const ALLOWED: [&str; 9] = ["copy", "cut", "paste", "link", "rotate90", "rotate270", "eject", "format", "disconnect"];
     if !ALLOWED.contains(&verb.as_str()) {
         return Err("unknown command".into());
     }
@@ -621,7 +645,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

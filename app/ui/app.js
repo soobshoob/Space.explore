@@ -120,6 +120,7 @@ async function load(p, t) {
     try { const items = await api.call('list_dir', { path: t.path }); if (id !== t.lid) return; for (const x of items) x.p = t.path; t.items = items; t.err = null; }
     catch (er) { if (id !== t.lid) return; t.items = []; t.err = String(er); }
   }
+  if (t.fresh) { t.fresh = false; useLook(t); if (tabOf(p) === t) $$('.panel')[p]._tab = null; }
   build(t);
   if (t.focus) { const i = t.e.findIndex(x => !x.up && x.n === t.focus); if (i >= 0) t.cur = i; t.focus = null; }
   if (tabOf(p) === t) { renderPanel(p); renderQV(); autoSize(); }
@@ -138,7 +139,18 @@ async function go(p, path, focus, fromHist) {
   renderPanel(p); renderSide(); renderQV(); showPrompt(); autoSize(); save(); return true;
 }
 function up(p) { const t = tabOf(p); if (t.mode) { t.mode = null; t.virt = []; t.cur = 0; t.top = 0; useLook(t); $$('.panel')[p]._tab = null; return load(p, t); } const par = parent(t.path); if (par !== null) go(p, par, base(t.path)); }
-async function openArg(path) { if (/^shell:RecycleBinFolder$|645FF040-5081-101B-9F08-00AA002F954E/i.test(path.trim())) return trash(); path = norm(path); try { await api.call('list_dir', { path }); go(S.act, path); } catch (e) { const par = parent(path); if (par) go(S.act, par, base(path)); } }
+/* A typed address: a path, %appdata%, shell:startup, \\server, or a program's name, as in File Explorer. */
+async function openTyped(v, cwd) {
+  if (v[0] === ':') return runName(v);
+  if (/%[^%]+%|^shell:|^::/i.test(v)) { if (/^shell:RecycleBinFolder$/i.test(v)) return trash(); const r = await api.call('place', { text: v }).catch(() => null); if (!r) return api.call('run_program', { exe: 'explorer.exe', args: [v], cwd: '' }).catch(fail); v = r; }
+  if (/^\\\\[^\\]+\\?$/.test(v)) return api.call('run_program', { exe: 'explorer.exe', args: [v], cwd: '' }).catch(fail);   // a computer on the network: only File Explorer lists its shares
+  const path = resolvePath(v, cwd);
+  if (!/[\\/:]/.test(v) && !(await isDir(path)) && !(await api.call('still_there', { paths: [path] }).catch(() => [true]))[0]) return api.call('run_program', { exe: v.split(/\s+/)[0], args: v.split(/\s+/).slice(1), cwd }).catch(() => island(T('Не знайдено: ', 'Not found: ') + v));
+  openArg(path);
+}
+/* `:name` runs a command of the app: in the command line, in the address and as an argument of SpaceExplore.exe. */
+function runName(v) { const id = v.replace(/^:+/, '').trim().toLowerCase(); if (!id) return palette(); const c = CMDS.find(x => x.id.toLowerCase() === id && x.run); if (c) c.run(); else palette(id); }
+async function openArg(path) { if (path.trim()[0] === ':') return runName(path.trim()); if (/^shell:RecycleBinFolder$|645FF040-5081-101B-9F08-00AA002F954E/i.test(path.trim())) return trash(); path = norm(path); try { await api.call('list_dir', { path }); go(S.act, path); } catch (e) { const par = parent(path); if (par) go(S.act, par, base(path)); } }
 function histStep(d) { const t = A(), i = t.hp + d; if (i < 0 || i >= t.hist.length) return; t.hp = i; go(S.act, t.hist[i], null, true); }
 
 /* folder sizes */
@@ -289,7 +301,7 @@ function renderPanel(p) {
     `<div class="head">${sh('name', L(16), 'c-n')}${sh('ext', L(17), 'c-t')}${sh('size', L(18), 'c-s')}${sh('date', t.mode === 'trash' ? L(313) : L(19), 'c-d')}</div><div class="list v-${t.view}${t.view === 'brief' ? ' brief' : ''}${big(t.view) ? ' big' : ''}${t.anim ? ' enter' : ''}"><div class="inner"><i class="curbar"></i><div class="rows"></div></div>${t.err ? `<div class="note">${esc(t.err)}</div>` : t.e.length <= 1 && !t.e.some(e => !e.up) ? (t.mode === 'trash' ? `<div class="note">${t.busy ? L(321) : L(316)}</div>` : L(20)) : ''}</div>`;
   el.innerHTML = `<div class="tabs">${tabs}<button class="flat" data-newtab title="${L(21)}">${ic('plus', 14)}</button></div>
    <div class="path"><button class="drv" data-drv title="${L(22)}${p + 1}">${ic(dk === 2 ? 'usb' : dk === 4 ? 'net' : 'drive', 14)}${esc(driveOf(t.path).replace(':', ''))}${ic('chev', 12)}</button><button class="flat vw" data-view title="${L(354)}: ${L((VIEWS[t.view] || VIEWS.full).n)}">${ic('v_' + t.view, 15)}${ic('chev', 10)}</button><div class="crumbs"><div>${crumbs}</div></div>
-   <button class="flat" data-hist title="${L(23)}">${ic('hist', 14)}</button><button class="flat" data-hot title="${L(24)}">${ic('star', 14)}</button></div>${body}<div class="pfoot"></div>`;
+   ${t.mode === 'trash' ? `<button class="pill binbtn" data-cmd="restoreall">${ic('back', 13)}${T('Відновити все', 'Restore all')}</button><button class="pill binbtn" data-cmd="emptybin">${ic('trash', 13)}${T('Очистити кошик', 'Empty')}</button>` : ''}<button class="flat" data-hist title="${L(23)}">${ic('hist', 14)}</button><button class="flat" data-hot title="${L(24)}">${ic('star', 14)}</button></div>${body}<div class="pfoot"></div>`;
   const l = $('.list', el);
   if (l) { drawList(p); if (t.view === 'brief') l.scrollLeft = t.top; else l.scrollTop = t.top; l.addEventListener('scroll', () => drawList(p), { passive: true }); drawList(p); ensureVisible(p); drawList(p); }
   t.anim = false; drawFoot(p); if (keep) editPath(p, keep);
@@ -301,7 +313,7 @@ function editPath(p, keep) {
   let done = false; const leave = () => { if (done) return; done = true; renderPanel(p); };
   inp.addEventListener('keydown', e => { e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); inp.blur(); }
-    else if (e.key === 'Enter') { e.preventDefault(); const v = inp.value.trim(); done = true; inp.blur(); if (S.act !== p) { S.act = p; render(); } else renderPanel(p); if (v) openArg(resolvePath(v, t.path)); } });
+    else if (e.key === 'Enter') { e.preventDefault(); const v = inp.value.trim(); done = true; inp.blur(); if (S.act !== p) { S.act = p; render(); } else renderPanel(p); if (v) openTyped(v, t.path); } });
   inp.addEventListener('blur', leave);
   inp.focus(); if (keep) inp.setSelectionRange(keep.a, keep.b); else inp.select();
 }
@@ -484,8 +496,24 @@ function edit() { const e = targets(A())[0]; if (!e || e.d) return; api.call('ru
    already there, the progress and the failures are all shown inside this window. */
 const T = (uk, en) => LANG === 'en' ? en : uk; let opN = 0;
 const moved = ops => ops.length && ops.every(o => o.kind === 'move');
+/* What was done, so that it can be taken back: pairs [old path, new path] as Windows reported them. */
+const UNDO = []; let JOURNAL = null, UNDOING = false;
+async function undo() {
+  const u = UNDO.pop(); if (!u) return island(T('Немає що скасувати', 'Nothing to undo')); UNDOING = true; let done = false; const n = u.made.length;
+  try {
+    if (u.kind === 'delete') {
+      const bin = await api.call('trash_list'), ops = [], rids = [];
+      for (const [old] of u.made) { const hit = bin.filter(b => join(b.p, b.n).toLowerCase() === old.toLowerCase()).sort((a, b) => b.m - a.m)[0]; if (hit) { rids.push(hit.rid); ops.push({ kind: 'move', src: hit.rid, dst: hit.p, name: hit.n }); } }
+      if (!ops.length) return island(T('У кошику цих файлів уже немає', 'These files are no longer in the Recycle Bin'));
+      for (const d of new Set(ops.map(o => o.dst))) await api.call('mkdirs', { path: d }); done = await fop(ops); if (done) await api.call('trash_forget', { rids }).catch(() => {});
+    } else if (u.kind === 'copy') done = await fop(u.made.map(([, now]) => ({ kind: 'delete', src: now })), { recycle: true });
+    else if (u.kind === 'rename') done = await fop(u.made.map(([old, now]) => ({ kind: 'rename', src: now, name: base(old) })));
+    else done = await fop(u.made.map(([old, now]) => ({ kind: 'move', src: now, dst: parent(old), name: base(old) })));
+    if (done) island(({ delete: T('Повернуто з кошика: ', 'Restored: '), copy: T('Копії прибрано: ', 'Copies removed: '), rename: T('Попередню назву повернуто: ', 'Renamed back: ') }[u.kind] || T('Повернуто на місце: ', 'Moved back: ')) + n);
+  } catch (er) { fail(er); } finally { UNDOING = false; }
+}
 async function fop(ops, o = {}) {
-  if (!ops.length) return false; let merged = [], done = true; const ops0 = ops;
+  if (!ops.length) return false; let merged = [], done = true; const ops0 = ops, was = []; UNDOING || (JOURNAL = was);
   const files = ops.filter(x => x.kind === 'copy' || x.kind === 'move');
   if (files.length && !o.replace) {
     const kind = files[0].kind; let plan; try { plan = await api.call('file_plan', { items: files, moving: kind === 'move' }); } catch (er) { fail(er); return false; }
@@ -497,12 +525,14 @@ async function fop(ops, o = {}) {
     }
   } else if (o.replace) ops = ops.map(x => ({ ...x, replace: true }));
   if (ops.length || merged.length) done = await runOp(ops, merged, !!o.recycle);
+  if (was.length && !UNDOING) { UNDO.push({ kind: ops0[0].kind, made: was }); if (UNDO.length > 30) UNDO.shift(); }
   if (done) moveLooks(ops0.filter(x => x.kind === 'move' || x.kind === 'rename').map(x => [x.src, x.kind === 'move' ? join(x.dst, x.name || base(x.src)) : join(parent(x.src), x.name)]));
   A().sel.clear(); await Promise.all([reload(0), reload(1)]); refreshDrives(); return done;
 }
 async function runOp(ops, merged, recycle) {
   const id = ++opN, k = ops[0] && ops[0].kind, card = opCard(id, k === 'move' ? T('Переміщення', 'Moving') : k === 'delete' ? T('Видалення', 'Deleting') : k === 'copy' ? T('Копіювання', 'Copying') : T('Виконую', 'Working'), ops.length);
   let r; try { r = await api.call('file_op', { id, ops, recycle, merged }); } catch (er) { fail(er); return false; } finally { card.close(); }
+  if (JOURNAL && !UNDOING) JOURNAL.push(...(k === 'delete' ? (recycle && !r.no_bin ? ops.filter(o => !o.src.includes('$Recycle.Bin') && !r.failed.some(f => f.path === o.src)).map(o => [o.src, '']) : []) : (r.made || []).filter(([a]) => !ops.some(o => o.replace && o.src === a))));
   if (r.no_bin) return askNoBin(r.no_bin, ops, recycle);
   if (r.failed.length) failures(r.failed); else if (r.cancelled) island(T('Скасовано. Уже перенесене залишилося на місці', 'Cancelled. What was already done stays'));
   return !r.cancelled && !r.failed.length;
@@ -613,7 +643,21 @@ async function trashRestore() {
   const done = await fop(src.map(e => ({ kind: 'move', src: e.rid, dst: e.p, name: e.n })));
   api.call('trash_forget', { rids: src.map(e => e.rid) }).catch(() => {}); if (done) island(L(315) + src.length); 
 }
-async function trashEmpty() { try { await api.call('trash_empty'); } catch (er) { fail(er); } await Promise.all([reload(0), reload(1)]); refreshDrives(); }
+/* Empties the bin on all drives, then looks again: what Windows left behind is deleted file by file, and what still remains is said. */
+async function trashEmpty() {
+  let v; try { v = await api.call('trash_list'); } catch (er) { return fail(er); }
+  if (!v.length) return island(T('Кошик уже порожній', 'The Recycle Bin is already empty'));
+  const size = v.reduce((n, e) => n + (e.s || 0), 0);
+  dlg({ title: T('Очистити кошик?', 'Empty the Recycle Bin?'), ok: T('Очистити', 'Empty'), html: `<div style="opacity:.75">${objs(v.length)} · ${fsize(size)}. ${T('Файли буде видалено назавжди, на всіх дисках.', 'The files are deleted for good, on all drives.')}</div>`, onOk() { (async () => {
+    const card = opCard(++opN, T('Очищаю кошик', 'Emptying the Recycle Bin'), v.length); let left = [];
+    try { await api.call('trash_empty'); left = await api.call('trash_list'); } catch (er) { fail(er); } finally { card.close(); }
+    if (left.length) { await fop(left.map(e => ({ kind: 'delete', src: e.rid })), { recycle: false }); await api.call('trash_forget', { rids: left.map(e => e.rid) }).catch(() => {}); left = await api.call('trash_list').catch(() => []); }
+    TRASH = left; UNDO.splice(0, UNDO.length, ...UNDO.filter(u => u.kind !== 'delete'));
+    await Promise.all([reload(0), reload(1)]); refreshDrives();
+    island(left.length ? T(`Не вдалося видалити: ${left.length}`, `Could not be deleted: ${left.length}`) : T(`Кошик порожній, звільнено ${fsize(size)}`, `The Recycle Bin is empty, ${fsize(size)} freed`));
+  })(); } });
+}
+async function trashRestoreAll() { const t = A(); if (t.mode !== 'trash') return; t.e.forEach(e => !e.up && t.sel.add(full(e))); trashRestore(); }
 /* The Windows clipboard, shared with File Explorer and every other program, and the other things File Explorer does with a file. */
 const realItems = t => targets(t).filter(e => !e.rid);
 function clip(verb) { const t = A(), src = realItems(t); if (!src.length || t.mode === 'trash') return; api.call('shell_verb', { paths: src.map(full), verb }).then(() => island(L(verb === 'cut' ? 339 : 338) + src.length)).catch(fail); }
@@ -689,16 +733,49 @@ function colorMenu() { const t = A(), e = targets(t)[0]; if (!e || !e.d) return 
   pick({ title: L(139), width: 280, items: [{ sw: true, cur: S.colors[key(e)], run: c => src.forEach(x => setColor(x, c)) }] }); }
 
 /* ═════════ file menu ═════════ */
+const props = paths => { const t = A(); paths = paths || (targets(t).length ? targets(t).map(full) : [t.path]); api.call('properties', { paths }).catch(fail); };
+const inTab = path => { const pn = S.panels[S.act], n = newTab(norm(path)); n.fresh = true; pn.tabs.splice(pn.ti + 1, 0, n); pn.ti++; switchTab(S.act); };
+const isProg = e => !e.d && /^(exe|bat|cmd|lnk|com|msc)$/.test(ext(e)), asAdmin = e => api.call('open_path', { path: full(e), verb: 'runas' }).catch(fail);
+const PRINTABLE = /^(pdf|docx?|xlsx?|pptx?|rtf|txt|jpe?g|png|bmp|gif|tiff?|html?)$/;
+/* The menu of a folder's empty area: what concerns the folder itself. */
+function emptyMenu(at) {
+  const t = A(), p = S.act, c = id => { const x = CMDS.find(y => y.id === id); return { label: x.title, hint: x.keys, run: x.run, icon: x.icon }; };
+  if (t.mode === 'trash') return pick({ at, items: [{ icon: 'back', label: T('Відновити все', 'Restore all'), run: trashRestoreAll }, { icon: 'trash', label: L(312), run: trashEmpty }, { sep: 1 }, c('refresh'), c('binprops')] });
+  if (t.mode) return pick({ at, items: [c('selall'), c('refresh')] });
+  const w = win.getBoundingClientRect(), by = [['name', L(16)], ['ext', L(17)], ['size', L(18)], ['date', L(19)]];
+  pick({ at, items: [c('mkdir'), c('newfile'), { sep: 1 }, c('clippaste'), c('undo'), { sep: 1 }, { icon: 'v_' + t.view, label: L(354), run: () => viewMenu(p) },
+    { icon: 'swap', label: T('Сортування', 'Sort by'), run: () => pick({ at, title: T('Сортування', 'Sort by'), items: by.map(([k, l]) => ({ label: l, hint: t.sort.k === k ? (t.sort.d > 0 ? '↑' : '↓') : '', cur: t.sort.k === k, run: () => sortBy(k, p) })) }) },
+    c('selall'), c('hidden'), c('refresh'), { sep: 1 }, c('term'), { icon: 'star', label: T('Додати папку в обране', 'Add this folder to favorites'), run: () => { if (!S.hot.includes(t.path)) S.hot.push(t.path); save(); renderSide(); } }, { icon: 'info', label: L(237), run: () => props([t.path]) },
+    { icon: 'dots', label: L(150), run: () => api.call('folder_menu', { path: t.path, x: at[0] + w.left, y: at[1] + w.top }).catch(fail) }] });
+}
+/* The menu of a drive or a folder in the sidebar. */
+function placeMenu(at, path, hot) {
+  const d = DRIVES.find(x => x.letter + '\\' === path), w = win.getBoundingClientRect(), verb = v => () => api.call('shell_verb', { paths: [path], verb: v }).then(() => setTimeout(refreshDrives, 1500)).catch(fail), items = [
+    { icon: 'folder', label: L(140), run: () => go(S.act, path) }, { icon: 'plus', label: T('Відкрити в новій вкладці', 'Open in a new tab'), run: () => inTab(path) }, { icon: 'cols', label: T('Відкрити в іншій панелі', 'Open in the other panel'), run: () => go(1 - S.act, path) }, { sep: 1 }];
+  if (d) { if (d.kind === 2 || d.kind === 5) items.push({ icon: 'usb', label: T('Вийняти безпечно', 'Eject'), run: verb('eject') });
+    if (d.kind === 4) items.push({ icon: 'x', label: T('Відʼєднати мережевий диск', 'Disconnect the network drive'), run: verb('disconnect') });
+    if (d.kind === 3) items.push({ icon: 'trash', label: T('Очищення диска…', 'Disk Cleanup…'), run: () => api.call('run_program', { exe: 'cleanmgr.exe', args: ['/d', d.letter], cwd: '' }).catch(fail) });
+    if (d.kind === 2) items.push({ icon: 'drive', label: T('Форматувати…', 'Format…'), run: verb('format') }); }
+  if (hot != null) items.push({ icon: 'x', label: T('Прибрати з обраного', 'Remove from favorites'), run: () => { S.hot.splice(hot, 1); save(); renderSide(); } });
+  items.push({ icon: 'link', label: L(241), run: () => navigator.clipboard.writeText(path).then(() => island(L(242)), fail) }, { icon: 'info', label: L(237), run: () => props([path]) }, { icon: 'dots', label: L(150), run: () => api.call('shell_menu', { paths: [path], x: at[0] + w.left, y: at[1] + w.top, extended: false }).catch(fail) });
+  pick({ at, title: base(path), items });
+}
+function tabMenu(at, p, i) {
+  const pn = S.panels[p], keep = f => { const on = pn.tabs[i]; pn.tabs = pn.tabs.filter((x, k) => f(k)); pn.ti = Math.max(0, pn.tabs.indexOf(on)); switchTab(p); };
+  pick({ at, items: [{ icon: 'copy', label: T('Дублювати вкладку', 'Duplicate the tab'), run: () => { S.act = p; pn.ti = i; tabNew(); } }, { sep: 1 }, { icon: 'x', label: L(285), hint: 'Ctrl+W', run: () => tabClose(p, i) },
+    ...(pn.tabs.length > 1 ? [{ icon: 'x', label: T('Закрити інші вкладки', 'Close the other tabs'), run: () => keep(k => k === i) }] : []), ...(i < pn.tabs.length - 1 ? [{ icon: 'x', label: T('Закрити вкладки праворуч', 'Close the tabs to the right'), run: () => keep(k => k <= i) }] : [])] });
+}
 function shellMenu(at) { const t = A(), src = targets(t); if (!src.length) return; const same = src.filter(e => e.p === src[0].p), r = at || [200, 200], w = win.getBoundingClientRect();
   api.call('shell_menu', { paths: same.map(full), x: r[0] + w.left, y: r[1] + w.top, extended: false }).catch(fail); }
 function ctxMenu(at) {
   const t = A(), src = targets(t); if (!src.length) return; const e = src[0], c = id => { const x = CMDS.find(y => y.id === id); return { label: x.title, hint: x.keys, run: x.run, icon: x.icon }; };
   if (t.mode === 'trash') return pick({ at, items: [{ icon: 'back', label: L(310), run: trashRestore }, { icon: 'trash', label: L(311), hint: 'F8', run: () => del(true) }, ...(e.d ? [] : [{ sep: 1 }, c('view')]), { sep: 1 }, { icon: 'trash', label: L(312), run: trashEmpty }] });
-  const items = [{ icon: e.d ? 'folder' : 'file', label: L(140), hint: 'Enter', run: () => openEntry(S.act) }, { sep: 1 },
+  const items = [{ icon: e.d ? 'folder' : 'file', label: L(140), hint: 'Enter', run: () => openEntry(S.act) }, ...(e.d && src.length === 1 ? [{ icon: 'plus', label: T('Відкрити в новій вкладці', 'Open in a new tab'), run: () => inTab(full(e)) }, { icon: 'cols', label: T('Відкрити в іншій панелі', 'Open in the other panel'), run: () => go(1 - S.act, full(e)) }] : []), ...(isProg(e) && src.length === 1 ? [{ icon: 'power', label: T('Запустити від адміністратора', 'Run as administrator'), run: () => asAdmin(e) }] : []), { sep: 1 },
     { icon: 'move', label: L(332), hint: 'Ctrl+X', run: () => clip('cut') }, { icon: 'copy', label: L(333), hint: 'Ctrl+C', run: () => clip('copy') }, { icon: 'filep', label: L(334), hint: 'Ctrl+V', run: clipPaste },
     { icon: 'fwd', label: L(335), run: () => shellDo('link') }];
   if (src.every(x => !x.d && ROTATABLE.test(ext(x)))) items.push({ sep: 1 }, { icon: 'refresh', label: L(336), run: () => shellDo('rotate90') }, { icon: 'refresh', label: L(337), run: () => shellDo('rotate270') });
   items.push({ sep: 1 });
+  if (src.every(x => !x.d && PRINTABLE.test(ext(x)))) items.push({ icon: 'file', label: T('Друкувати', 'Print'), run: () => cmd('print') });
   if (!e.d) items.push({ icon: 'dots', label: L(141), run: () => api.call('open_path', { path: full(e), verb: 'openas' }).catch(fail) }, c('view'), c('edit'));
   items.push({ sep: 1 }, c('copy'), c('move'), c('rename'), c('delete'), { sep: 1 });
   const az = ARCH ? ARCH.name : L(54);
@@ -782,21 +859,24 @@ function tabClose(p = S.act, i) { const pn = S.panels[p]; if (pn.tabs.length < 2
 function switchTab(p) { const t = tabOf(p); t.anim = true; $$('.panel')[p]._tab = null; api.call('watch', { panel: p, path: t.path }).catch(() => {}); render(); load(p, t); save(); }
 function tabStep(d) { const pn = S.panels[S.act]; pn.ti = (pn.ti + d + pn.tabs.length) % pn.tabs.length; switchTab(S.act); }
 function sortBy(k, p = S.act) { const t = tabOf(p); t.sort = t.sort.k === k ? { k, d: -t.sort.d } : { k, d: k === 'name' || k === 'ext' ? 1 : -1 }; keepLook(t); build(t); renderPanel(p); save(); }
-function runCmdLine(v) { const t = A(); v = v.trim(); if (!v) return; const m = v.match(/^cd\s+(.+)$/i);
+function runCmdLine(v) { const t = A(); v = v.trim(); if (!v) return; if (v[0] === ':') return runName(v); if (/^cd\s+(%|shell:)/i.test(v)) return openTyped(v.slice(2).trim(), t.path); const m = v.match(/^cd\s+(.+)$/i);
   if (m || /^[a-zA-Z]:\\?$/.test(v) || v === '..' || v.startsWith('\\\\')) go(S.act, resolvePath(m ? m[1] : v, t.path)); else api.call('run_cmd', { command: v, cwd: t.path }).catch(fail); }
-function help() { const g = {}; CMDS.filter(c => c.keys).forEach(c => (g[c.cat] = g[c.cat] || []).push(c)); dlg({ title: L(229), cls: 'wide', ok: '', cancel: L(69), html: `<div class="keys">${Object.keys(g).map(k => `<h5>${k}</h5>` + g[k].map(c => `<div><span>${esc(c.title)}</span><b>${esc(c.keys)}</b></div>`).join('')).join('')}</div>` }); }
+function help() { const g = {}; CMDS.filter(c => c.run).forEach(c => (g[c.cat] = g[c.cat] || []).push(c)); dlg({ title: L(229), cls: 'wide', ok: '', cancel: L(69), html: `<div class="hint" style="margin:0 0 10px">${T('Назву з двокрапкою можна ввести в командний рядок унизу, в адресу або передати програмі: SpaceExplore.exe :emptybin', 'A name with a colon can be typed into the command line below, into the address, or passed to the program: SpaceExplore.exe :emptybin')}</div><div class="keys">${Object.keys(g).map(k => `<h5>${k}</h5>` + g[k].map(c => `<div><span>${esc(c.title)}<code>:${c.id}</code></span><b>${esc(c.keys)}</b></div>`).join('')).join('')}</div>` }); }
 function other(side) { const t = A(), e = t.e[t.cur]; if (side === S.act) return go(S.act, O().path); go(side, e && !e.up && e.d ? full(e) : t.path); }
 function swap() { S.panels.reverse(); S.act = 1 - S.act; $$('.panel').forEach(e => e._tab = null); [0, 1].forEach(p => api.call('watch', { panel: p, path: tabOf(p).path }).catch(() => {})); render(); save(); }
 
-const CMD_ICONS = {"view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
+const CMD_ICONS = {"undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
 /* ═════════ command registry: one list for keys, menus and command search ═════════ */
-const NO_TRASH = new Set(['edit', 'copy', 'move', 'rename', 'mkdir', 'mkfile', 'props', 'openwith', 'pack', 'unpack', 'mrename', 'color', 'calc', 'selsize', 'compare', 'sync', 'term', 'search', 'findhere', 'branch', 'hot', 'copypath']);
+const NO_TRASH = new Set(['print', 'admin', 'clippaste', 'newfile', 'edit', 'copy', 'move', 'rename', 'mkdir', 'mkfile', 'props', 'openwith', 'pack', 'unpack', 'mrename', 'color', 'calc', 'selsize', 'compare', 'sync', 'term', 'search', 'findhere', 'branch', 'hot', 'copypath']);
 const CMDS = [
   ['view', L(48), L(40), 'F3', viewer], ['edit', L(230), L(40), 'F4', edit], ['copy', L(231), L(40), 'F5', () => transfer(false)],
   ['move', L(232), L(40), 'F6', () => transfer(true)], ['rename', L(233), L(40), 'Shift+F6 · F2', rename],
   ['mkdir', L(234), L(40), 'F7 · Ctrl+Shift+N', () => mk(false)], ['newfile', L(340), L(40), 'Ctrl+N', () => mk(true, false)], ['mkfile', L(235), L(40), 'Shift+F4', () => mk(true)],
   ['delete', L(53), L(40), 'F8 · Delete', () => del(false)], ['wipe', L(236), L(40), 'Shift+Delete', () => del(true)],
-  ['props', L(237), L(40), 'Alt+Enter', () => { const e = targets(A())[0]; e && api.call('open_path', { path: full(e), verb: 'properties' }).catch(fail); }],
+  ['props', L(237), L(40), 'Alt+Enter', () => props()],
+  ['undo', T('Скасувати останню дію з файлами', 'Undo the last file operation'), L(40), 'Ctrl+Alt+Z', undo],
+  ['print', T('Друкувати', 'Print'), L(40), '', () => targets(A()).filter(e => !e.d).forEach(e => api.call('open_path', { path: full(e), verb: 'print' }).catch(fail))],
+  ['admin', T('Запустити від адміністратора', 'Run as administrator'), L(40), 'Ctrl+Shift+Enter', () => { const e = targets(A())[0]; e && isProg(e) && asAdmin(e); }],
   ['openwith', L(141), L(40), '', () => { const e = targets(A())[0]; e && !e.d && api.call('open_path', { path: full(e), verb: 'openas' }).catch(fail); }],
   ['pack', L(238), L(40), 'Alt+F5', () => zip('add', true)], ['unpack', L(239), L(40), 'Alt+F9', () => zip('here', true)],
   ['mrename', L(114), L(40), 'Ctrl+M', mrename], ['color', L(139), L(40), 'Alt+C', colorMenu],
@@ -820,7 +900,12 @@ const CMDS = [
   ['refresh', L(266), L(42), 'Ctrl+R', () => { A().e.forEach(e => !e.up && e.d && SZ.delete(key(e))); reload(S.act); refreshDrives(); }],
   ['palette', L(267), L(42), 'Ctrl+Shift+P', () => palette()],
   ['findhere', L(268), L(42), 'Ctrl+Shift+O', () => palette('f ')], ['findall', L(269), L(42), 'Ctrl+Shift+F', () => palette('fa ')],
-  ['trash', L(32), L(42), '', () => trash()], ['emptybin', L(312), L(42), '', trashEmpty],
+  ['trash', L(32), L(42), 'Ctrl+Shift+Delete', () => trash()], ['emptybin', L(312), L(42), '', trashEmpty], ['restoreall', T('Відновити все з кошика', 'Restore everything from the Recycle Bin'), L(42), '', trashRestoreAll],
+  ['binprops', T('Властивості кошика', 'Recycle Bin properties'), L(42), '', () => api.call('open_path', { path: 'shell:RecycleBinFolder', verb: 'properties' }).catch(fail)],
+  ['thispc', T('Цей ПК у Провіднику (телефони, камери)', 'This PC in File Explorer (phones, cameras)'), L(42), '', () => api.call('run_program', { exe: 'explorer.exe', args: ['shell:MyComputerFolder'], cwd: '' }).catch(fail)],
+  ['network', T('Мережа у Провіднику', 'Network in File Explorer'), L(42), '', () => api.call('run_program', { exe: 'explorer.exe', args: ['shell:NetworkPlacesFolder'], cwd: '' }).catch(fail)],
+  ['mapdrive', T('Підʼєднати мережевий диск…', 'Map a network drive…'), L(42), '', () => api.call('run_program', { exe: 'rundll32.exe', args: ['shell32.dll,SHHelpShortcuts_RunDLL', 'Connect'], cwd: '' }).catch(fail)],
+  ['eject', T('Вийняти диск безпечно', 'Eject a drive'), L(42), '', () => { const d = DRIVES.filter(x => x.kind === 2 || x.kind === 5); if (!d.length) return island(T('Немає знімних дисків', 'No removable drives')); pick({ at: [240, 90], title: T('Вийняти диск', 'Eject a drive'), items: d.map(x => ({ icon: 'usb', label: `${x.letter} ${x.label}`, run: () => api.call('shell_verb', { paths: [x.letter + '\\'], verb: 'eject' }).then(() => setTimeout(refreshDrives, 1500)).catch(fail) })) }); }],
   ['addr', L(325), L(42), 'Alt+D', () => editPath(S.act)],
   ['clipcut', L(332), L(40), 'Ctrl+X', () => clip('cut')], ['clipcopy', L(333), L(40), 'Ctrl+C', () => clip('copy')], ['clippaste', L(334), L(40), 'Ctrl+V', clipPaste],
   ['reindex', L(270), L(42), '', () => { api.call('index_rebuild').catch(fail); island(L(271)); }], ['help', L(272), L(42), 'F1', help], ['settings', L(153), L(42), 'Ctrl+,', settings],
@@ -850,6 +935,7 @@ function palette(initial) {
       else { for (const e of found) add(`${where} — ${note}`, e.d ? 'folder' : kind(e), e.n, e.p.length > 46 ? '…' + e.p.slice(-45) : e.p, () => go(S.act, e.p, e.n), () => api.call('open_path', { path: full(e), verb: '' }).catch(fail));
         if (!found.length) h = `<small>${esc(where)} — ${esc(note)}</small>`; else h += L(294); }
     } else {
+      if (/^%[^%]+%|^shell:/i.test(raw)) add(L(295), 'folder', L(296) + raw, 'Enter', () => openTyped(raw, A().path));
       if (/^[a-zA-Z]:|^\\\\|^\.\./.test(raw)) { const r = resolvePath(raw, A().path); add(L(295), 'folder', L(296) + r, 'Enter', () => openArg(r)); }
       if (!q || L(297).includes(words[0])) { add(L(101), 'search', L(268), L(298), () => palette('f ')); add(L(101), 'search', L(269), L(299), () => palette('fa ')); }
       for (const m of MENUS) for (const c of CMDS) if (c.cat === m && c.run && !['palette', 'findhere', 'findall'].includes(c.id) && words.every(w => (c.title + ' ' + c.cat + ' ' + c.keys).toLowerCase().includes(w))) add(m, c.icon, c.title, keys(c.keys), c.run);
@@ -889,7 +975,7 @@ function menu(name, btn) { pick({ anchor: btn, items: CMDS.filter(c => c.cat ===
 /* ═════════ keyboard ═════════ */
 function combo(e) { let k = e.code; const map = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Backslash: '\\', Comma: ',', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', NumpadMultiply: 'Num*', NumpadEnter: 'Enter', Minus: '-', Equal: '=' };
   if (/^Key/.test(k)) k = k.slice(3); else if (/^Digit/.test(k)) k = k.slice(5); else if (map[k]) k = map[k]; return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + k; }
-const KEYS = { F1: 'help', F2: 'rename', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'delete', Delete: 'delete', 'Shift+Delete': 'wipe', 'Shift+F8': 'wipe', 'Shift+F6': 'rename', 'Shift+F4': 'mkfile', 'Shift+F2': 'compare', 'Alt+Enter': 'props', 'Alt+F5': 'pack', 'Alt+F9': 'unpack',
+const KEYS = { F1: 'help', F2: 'rename', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'delete', Delete: 'delete', 'Shift+Delete': 'wipe', 'Shift+F8': 'wipe', 'Shift+F6': 'rename', 'Shift+F4': 'mkfile', 'Shift+F2': 'compare', 'Alt+Enter': 'props', 'Ctrl+Alt+Z': 'undo', 'Ctrl+Shift+Enter': 'admin', 'Ctrl+Shift+Delete': 'trash', 'Alt+F5': 'pack', 'Alt+F9': 'unpack',
   'Ctrl+M': 'mrename', 'Alt+C': 'color', 'Shift+F10': 'menu', ContextMenu: 'menu', 'Ctrl+Shift+C': 'copypath', 'Ctrl+L': 'calc', 'Ctrl+A': 'selall', 'Ctrl+Num-': 'selnone', 'Ctrl+-': 'selnone', 'Num+': 'selmask', 'Num-': 'unselmask', 'Num*': 'selinv', Insert: 'selone', Space: 'selsize',
   'Alt+F7': 'search', 'Ctrl+D': 'hot', 'Alt+Down': 'hist', 'Alt+Left': 'back', 'Alt+Right': 'fwd', 'Ctrl+Z': 'back', 'Ctrl+Shift+Z': 'fwd', Backspace: 'parent', 'Ctrl+PageUp': 'parent', 'Ctrl+\\': 'root', 'Ctrl+U': 'swap', 'Alt+Z': 'same', 'Alt+S': 'sync', 'Alt+F1': 'drvL', 'Alt+F2': 'drvR',
   'Ctrl+Down': 'cmdline', 'Ctrl+Shift+T': 'term', 'Ctrl+R': 'refresh', 'Ctrl+Shift+P': 'palette', 'Ctrl+Shift+O': 'findhere', 'Ctrl+Shift+F': 'findall', 'Alt+D': 'addr', 'Ctrl+N': 'newfile', 'Ctrl+Shift+N': 'mkdir', 'Ctrl+C': 'clipcopy', 'Ctrl+X': 'clipcut', 'Ctrl+V': 'clippaste', 'Ctrl+,': 'settings', 'Ctrl+Shift+B': 'sidebar', 'Ctrl+F1': 'brief', 'Ctrl+F2': 'full', 'Ctrl+F3': 'sname', 'Ctrl+F4': 'sext', 'Ctrl+F5': 'sdate', 'Ctrl+F6': 'ssize',
@@ -1058,9 +1144,17 @@ win.addEventListener('wheel', e => {
   if (e.ctrlKey) { if (Date.now() - wheelAt < 90) return; wheelAt = Date.now(); const v = VIEW_IDS[VIEW_IDS.indexOf(t.view) + (e.deltaY > 0 ? 1 : -1)]; if (v) setView(v, p); }
   else if (t.view === 'brief' && !e.shiftKey && !e.deltaX) { e.preventDefault(); box.scrollLeft += e.deltaY; }
 }, { passive: false });
-win.addEventListener('auxclick', e => { const x = e.target.closest('[data-tab]'); if (x && e.button === 1) tabClose(+x.closest('.panel').dataset.p, +x.dataset.tab); });
+win.addEventListener('auxclick', e => { const x = e.target.closest('[data-tab]'), y = e.button === 1 && !x && !UI.length && (e.target.closest('.r') || e.target.closest('[data-go]'));
+  if (y) { const p = y.closest('.panel') ? +y.closest('.panel').dataset.p : S.act, en = y.dataset.go ? null : tabOf(p).e[+y.dataset.i], path = y.dataset.go || (en && en.d && !en.up && !en.rid ? full(en) : ''); if (path) { S.act = p; inTab(path); } return; }
+  if (x && e.button === 1) tabClose(+x.closest('.panel').dataset.p, +x.dataset.tab); });
 win.addEventListener('contextmenu', e => {
-  if (e.target.closest('input,textarea')) return; e.preventDefault(); if (UI.length) return; const r = e.target.closest('.r'); if (!r) return;
+  if (e.target.closest('input,textarea')) return; e.preventDefault(); if (UI.length) return; const r = e.target.closest('.r'), w0 = win.getBoundingClientRect(), at0 = [e.clientX - w0.left, e.clientY - w0.top];
+  if (!r || tabOf(+r.closest('.panel').dataset.p).e[+r.dataset.i]?.up) {
+    let x; if (x = e.target.closest('.tab')) return tabMenu(at0, +x.closest('.panel').dataset.p, +x.dataset.tab);
+    if (e.target.closest('[data-trash]')) return pick({ at: at0, items: [{ icon: 'trash', label: L(140), run: () => trash() }, { icon: 'trash', label: L(312), run: trashEmpty }, { sep: 1 }, { icon: 'info', label: L(237), run: () => cmd('binprops') }] });
+    if (x = e.target.closest('[data-go]')) { const rm = x.querySelector('[data-hotrm]'); return placeMenu(at0, x.dataset.go, rm ? +rm.dataset.hotrm : null); }
+    if ((x = e.target.closest('.list')) && x.closest('.panel')) { const p = +x.closest('.panel').dataset.p; if (S.act !== p) { S.act = p; render(); } A().sel.clear(); scheduleDraw(); return emptyMenu(at0); }
+    return; }
   const p = +r.closest('.panel').dataset.p, i = +r.dataset.i, t = tabOf(p), w = win.getBoundingClientRect(); if (S.act !== p) { S.act = p; render(); }
   if (S.cfg.rclick === 'select') { t.cur = i; return toggleSel(i, false), setCur(p, i); }
   const en = t.e[i]; if (en && !en.up && !t.sel.has(full(en))) t.sel.clear(); setCur(p, i); if (en && !en.up) ctxMenu([e.clientX - w.left, e.clientY - w.top]);
