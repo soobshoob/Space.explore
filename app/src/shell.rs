@@ -712,6 +712,76 @@ pub fn self_test(owner: isize) -> Vec<Check> {
     out
 }
 
+// ───── file icons as Windows assigns them ─────
+/// The icon of a file as raw pixels (width, height, RGBA). `by_type` asks by the name alone
+/// (no disk access: right for ordinary documents); otherwise the file itself is asked (programs, shortcuts).
+pub fn icon_pixels(path: &str, by_type: bool) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        let mut flags = SHGFI_ICON | SHGFI_LARGEICON;
+        if by_type {
+            flags |= SHGFI_USEFILEATTRIBUTES;
+        }
+        let got = SHGetFileInfoW(&HSTRING::from(path), FILE_ATTRIBUTE_NORMAL, Some(&mut info), std::mem::size_of::<SHFILEINFOW>() as u32, flags);
+        if got == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let mut parts = ICONINFO::default();
+        if GetIconInfo(info.hIcon, &mut parts).is_err() {
+            let _ = DestroyIcon(info.hIcon);
+            return None;
+        }
+        let dc = GetDC(None);
+        let read = |bitmap: HBITMAP| -> Option<(i32, i32, Vec<u8>)> {
+            if bitmap.is_invalid() {
+                return None;
+            }
+            let mut bm = BITMAP::default();
+            if GetObjectW(bitmap.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut core::ffi::c_void)) == 0 {
+                return None;
+            }
+            let (w, h) = (bm.bmWidth, bm.bmHeight);
+            if w <= 0 || h <= 0 || w > 256 || h > 512 {
+                return None;
+            }
+            let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            if GetDIBits(dc, bitmap, 0, h as u32, Some(buf.as_mut_ptr() as *mut core::ffi::c_void), &mut head, DIB_RGB_COLORS) == 0 {
+                return None;
+            }
+            Some((w, h, buf))
+        };
+        let color = read(parts.hbmColor);
+        let mask = read(parts.hbmMask);
+        ReleaseDC(None, dc);
+        if !parts.hbmColor.is_invalid() {
+            let _ = DeleteObject(parts.hbmColor.into());
+        }
+        if !parts.hbmMask.is_invalid() {
+            let _ = DeleteObject(parts.hbmMask.into());
+        }
+        let _ = DestroyIcon(info.hIcon);
+        let (w, h, mut px) = color?;
+        // Old icons carry no transparency of their own: it comes from the mask.
+        if px.chunks_exact(4).all(|p| p[3] == 0) {
+            match mask {
+                Some((mw, mh, m)) if mw == w && mh >= h => {
+                    for (p, k) in px.chunks_exact_mut(4).zip(m.chunks_exact(4)) {
+                        p[3] = if k[0] == 0 { 255 } else { 0 };
+                    }
+                }
+                _ => px.chunks_exact_mut(4).for_each(|p| p[3] = 255),
+            }
+        }
+        for p in px.chunks_exact_mut(4) {
+            p.swap(0, 2); // BGRA → RGBA
+        }
+        Some((w as u32, h as u32, px))
+    }
+}
+
 // ───── about ─────
 /// True when this copy is the one put in place by the installer (its folder is recorded under "Apps" in Windows).
 pub fn is_installed() -> bool {

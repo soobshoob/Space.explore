@@ -353,6 +353,92 @@ fn set_lang(en: bool) {
 fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+// ───── updates from the project's GitHub releases ─────
+const RELEASES_API: &str = "https://api.github.com/repos/soobshoob/space.explore/releases/latest";
+const RELEASES_FILES: &str = "https://github.com/soobshoob/space.explore/releases/download/";
+
+#[derive(serde::Serialize)]
+struct Update {
+    latest: String,
+    url: String,
+    newer: bool,
+    installed: bool,
+}
+/// curl.exe is part of Windows 10 and 11; it is run without a console window.
+fn curl(args: &[&str]) -> R<Vec<u8>> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("curl.exe").args(args).creation_flags(0x0800_0000).output().map_err(e)?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+fn version_parts(v: &str) -> Vec<u32> {
+    v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+}
+#[tauri::command]
+async fn update_check() -> R<Update> {
+    blocking(|| {
+        let body = curl(&["-s", "-L", "--max-time", "15", "-H", "User-Agent: SpaceExplore", "-H", "Accept: application/vnd.github+json", RELEASES_API])?;
+        let json: serde_json::Value = serde_json::from_slice(&body).map_err(e)?;
+        let latest = json["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+        if latest.is_empty() {
+            return Err(shell::tr("на GitHub ще немає випусків", "there are no releases on GitHub yet").to_string());
+        }
+        let url = json["assets"]
+            .as_array()
+            .and_then(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str()).find(|u| u.ends_with("-setup.exe") && u.starts_with(RELEASES_FILES)))
+            .unwrap_or("")
+            .to_string();
+        Ok(Update { newer: version_parts(&latest) > version_parts(env!("CARGO_PKG_VERSION")), latest, url, installed: shell::is_installed() })
+    })
+    .await
+}
+/// Downloads the installer of the latest release and runs it silently; it closes this copy, replaces it and starts the new one.
+#[tauri::command]
+async fn update_install(url: String) -> R<()> {
+    if !url.starts_with(RELEASES_FILES) || !url.ends_with("-setup.exe") {
+        return Err("unexpected address".into());
+    }
+    blocking(move || {
+        let file = std::env::temp_dir().join("SpaceExplore-update-setup.exe");
+        let target = file.to_string_lossy().into_owned();
+        curl(&["-s", "-L", "--fail", "--max-time", "300", "-o", &target, &url])?;
+        if std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) < 500_000 {
+            return Err(shell::tr("файл оновлення не завантажився", "the update file did not download").to_string());
+        }
+        std::process::Command::new(&file).arg("/S").spawn().map(|_| ()).map_err(e)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IconAsk {
+    key: String,
+    path: String,
+    by_type: bool,
+}
+/// Icons for the list: (key, width, height, RGBA pixels in base64). A key without an icon is left out.
+#[tauri::command]
+async fn file_icons(items: Vec<IconAsk>) -> R<Vec<(String, u32, u32, String)>> {
+    use base64::Engine;
+    blocking(move || {
+        Ok(std::thread::spawn(move || {
+            items
+                .into_iter()
+                .filter_map(|it| {
+                    let (w, h, px) = shell::icon_pixels(&it.path, it.by_type)?;
+                    Some((it.key, w, h, base64::engine::general_purpose::STANDARD.encode(px)))
+                })
+                .collect()
+        })
+        .join()
+        .unwrap_or_default())
+    })
+    .await
+}
 #[derive(serde::Serialize)]
 struct About {
     version: &'static str,
@@ -403,7 +489,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

@@ -97,7 +97,11 @@ Section "$(SecApp)" SEC_APP
   ${EndIf}
   ${If} $0 == ""
   ${OrIf} $0 == "0.0.0.0"
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(NoWebView)"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(NoWebView)" /SD IDOK
+  ${EndIf}
+  ; A silent run is an update: the app is started again when the files are in place.
+  ${If} ${Silent}
+    Exec '"$INSTDIR\${EXE}"'
   ${EndIf}
 SectionEnd
 
