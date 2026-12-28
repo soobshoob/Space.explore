@@ -2,6 +2,8 @@
 name: Check
 on:
   workflow_dispatch:
+  push:
+    branches-ignore: [main]
 jobs:
   test:
     runs-on: windows-latest
