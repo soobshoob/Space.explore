@@ -4,7 +4,7 @@
 
 Третя програма родини разом зі Space.pdf і Space.desk. Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Мови інтерфейсу: українська й англійська.
 
-**Стан:** версія 0.3.0, рання. Збирається з Linux; на Windows запускається і працює, але частину останніх змін перевірено лише в браузері.
+**Стан:** версія 0.3.1, рання. Збирається з Linux; на Windows запускається і працює, але частину останніх змін перевірено лише в браузері.
 
 ## Що вміє
 
@@ -42,7 +42,7 @@ A fast two-panel file manager for Windows with a glass interface: the logic and 
 
 The third app of the family, next to Space.pdf and Space.desk. Rust core, Tauri 2 window, no UI framework. Interface languages: Ukrainian and English.
 
-**Status:** version 0.3.0, early. Built from Linux; it runs and works on Windows, but some of the latest changes were checked in a browser only.
+**Status:** version 0.3.1, early. Built from Linux; it runs and works on Windows, but some of the latest changes were checked in a browser only.
 
 ## What it does
 
