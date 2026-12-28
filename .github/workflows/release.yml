@@ -25,7 +25,11 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item app/target/release/SpaceExplore.exe dist/
           if (Test-Path app/target/release/WebView2Loader.dll) { Copy-Item app/target/release/WebView2Loader.dll dist/ }
-          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DVERSION=${{ steps.v.outputs.version }}" installer\installer.nsi
+          choco install nsis -y --no-progress
+          $mk = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $mk)) { $mk = (Get-Command makensis).Source }
+          & $mk "/DVERSION=${{ steps.v.outputs.version }}" installer\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Compress-Archive -Path dist\* -DestinationPath "SpaceExplore-${{ steps.v.outputs.version }}-portable.zip"
       - name: Publish
         shell: pwsh

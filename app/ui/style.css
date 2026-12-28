@@ -149,7 +149,7 @@ body.nofk #fk,body.nocmd #cmd{display:none} body.nofk.nocmd #bottom{padding:0 0 
 .sw button:hover,.sw button.on{border-color:var(--ink)} .sw button.none{background:none;border:1px dashed var(--line);opacity:.8}
 .sep{height:1px;background:var(--line);margin:4px 8px}
 .scrim{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:rgba(0,0,0,.18)}
-.dlg{border-radius:20px;padding:18px 18px 14px;width:540px;max-width:92%;max-height:90%;display:flex;flex-direction:column;animation:in .16s ease-out}
+.dlg{background:rgba(var(--g),.97);border-radius:20px;padding:18px 18px 14px;width:540px;max-width:92%;max-height:90%;display:flex;flex-direction:column;animation:in .16s ease-out}
 .dlg.wide{width:780px}.dlg.view{width:min(1100px,94%);height:88%}
 .dlg h3{margin:0 0 12px;font-size:16px;font-weight:600;display:flex;gap:10px;align-items:baseline}
 .dlg h3 small{font-weight:400;opacity:.6;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
