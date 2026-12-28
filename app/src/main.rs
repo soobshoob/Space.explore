@@ -320,7 +320,13 @@ fn set_default_fm(on: bool) -> R<()> {
 fn set_win_e(on: bool) -> R<()> {
     shell::set_win_e(on)
 }
-/// Window and tray icon: blue or black and white. The file's own icon in File Explorer does not change.
+/// Self-test of the "default file manager" setting; see shell::self_test.
+#[tauri::command]
+async fn fm_test(window: WebviewWindow) -> R<Vec<shell::Check>> {
+    let h = hwnd(&window);
+    blocking(move || Ok(shell::self_test(h))).await
+}
+/// Window and tray icon. The file's own icon in File Explorer does not change.
 #[tauri::command]
 fn set_icon(app: AppHandle, window: WebviewWindow, mono: bool) -> R<()> {
     let bytes: &[u8] = if mono { include_bytes!("../icons/icon-mono.png") } else { include_bytes!("../icons/icon.png") };
@@ -361,6 +367,9 @@ fn main() {
     let hidden = args.iter().any(|a| a == "--hidden");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if shell::probe_hit(&argv) {
+                return;
+            }
             show_main(app);
             if let Some(p) = first_path(&argv) {
                 let _ = app.emit("open-path", p);
@@ -371,7 +380,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

@@ -530,6 +530,116 @@ pub fn fm_status() -> (bool, bool) {
     (reg_get(DIR_KEYS[0]).as_deref() == Some(VERB), reg_get(&format!("{NEW_WINDOW}\\shell\\opennewwindow\\command")).is_some())
 }
 
+// ───── self-test of "default file manager" ─────
+#[derive(Serialize)]
+pub struct Check {
+    pub id: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+struct Probe {
+    marker: String,
+    bare: bool, // the launch being waited for carries no path
+    hit: bool,
+}
+static PROBE: std::sync::Mutex<Option<Probe>> = std::sync::Mutex::new(None);
+
+/// Called for every launch that reaches the running app. True means the launch belonged to the self-test
+/// and must not open anything.
+pub fn probe_hit(argv: &[String]) -> bool {
+    let mut guard = PROBE.lock().unwrap();
+    let Some(p) = guard.as_mut() else { return false };
+    let args: Vec<String> = argv.iter().skip(1).filter(|a| !a.starts_with("--")).map(|a| a.to_lowercase()).collect();
+    let mine = if p.bare { args.is_empty() } else { args.iter().any(|a| a.contains(&p.marker)) };
+    if mine {
+        p.hit = true;
+    }
+    mine
+}
+
+fn probe(marker: &str, bare: bool, trigger: impl FnOnce() -> R<()>) -> (bool, String) {
+    *PROBE.lock().unwrap() = Some(Probe { marker: marker.to_lowercase(), bare, hit: false });
+    let started = trigger();
+    let mut hit = false;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if PROBE.lock().unwrap().as_ref().is_some_and(|p| p.hit) {
+            hit = true;
+            break;
+        }
+    }
+    *PROBE.lock().unwrap() = None;
+    (hit, started.err().unwrap_or_default())
+}
+
+fn reg_read(root: windows::Win32::System::Registry::HKEY, key: &str, name: Option<&str>) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    let name_h = HSTRING::from(name.unwrap_or(""));
+    let name_p = if name.is_some() { PCWSTR(name_h.as_ptr()) } else { PCWSTR::null() };
+    unsafe {
+        RegGetValueW(root, &HSTRING::from(key), name_p, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut core::ffi::c_void), Some(&mut size)).ok().ok()?;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// Checks what is written in the registry, as Windows itself sees it, and then really asks Windows
+/// to open a folder in the ways other programs do, watching whether the request arrives here.
+/// A request that does not arrive opens a File Explorer window instead.
+pub fn self_test(owner: isize) -> Vec<Check> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+    let mut out = Vec::new();
+    let exe = stable_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let points_here = |cmd: &Option<String>| cmd.as_ref().is_some_and(|c| c.to_lowercase().contains(&exe));
+
+    // What Windows resolves (HKEY_CLASSES_ROOT is the merged view of the user's and the machine's settings).
+    for (id, class) in [("reg_dir", "Directory"), ("reg_drive", "Drive")] {
+        let verb = reg_read(HKEY_CLASSES_ROOT, &format!("{class}\\shell"), None);
+        let cmd = verb.as_ref().and_then(|v| reg_read(HKEY_CLASSES_ROOT, &format!("{class}\\shell\\{v}\\command"), None));
+        out.push(Check { id: id.into(), ok: verb.as_deref() == Some(VERB) && points_here(&cmd), detail: format!("{} → {}", verb.unwrap_or_else(|| "—".into()), cmd.unwrap_or_else(|| "—".into())) });
+    }
+    let new_window = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow\\command";
+    let cmd = reg_read(HKEY_CLASSES_ROOT, new_window, None);
+    let delegate = reg_read(HKEY_CLASSES_ROOT, new_window, Some("DelegateExecute"));
+    out.push(Check {
+        id: "reg_wine".into(),
+        ok: points_here(&cmd) && delegate.as_deref() == Some(""),
+        detail: format!("{} · DelegateExecute={}", cmd.unwrap_or_else(|| "—".into()), delegate.map(|d| format!("\"{d}\"")).unwrap_or_else(|| "—".into())),
+    });
+
+    // Live requests.
+    let marker = format!("space-explore-probe-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&marker);
+    let file = dir.join("probe.txt");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&file, b"Space.explore self-test");
+    let dir_s = dir.to_string_lossy().into_owned();
+    let file_s = file.to_string_lossy().into_owned();
+    let mut live = |id: &str, bare: bool, trigger: &dyn Fn() -> R<()>| {
+        let (ok, err) = probe(&marker, bare, trigger);
+        out.push(Check { id: id.into(), ok, detail: err });
+    };
+    live("open_folder", false, &|| execute(owner, &dir_s, ""));
+    live("explorer_path", false, &|| std::process::Command::new("explorer.exe").arg(&dir_s).spawn().map(|_| ()).map_err(e));
+    live("reveal", false, &|| unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let pidl = ILCreateFromPathW(&HSTRING::from(file_s.as_str()));
+        if pidl.is_null() {
+            return Err("ILCreateFromPath".into());
+        }
+        let r = SHOpenFolderAndSelectItems(pidl, None, 0).map_err(|x| x.message());
+        ILFree(Some(pidl));
+        r
+    });
+    live("explorer_select", false, &|| std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{file_s}\"")).spawn().map(|_| ()).map_err(e));
+    live("new_window", true, &|| execute(owner, "shell:::{52205fd8-5dfb-447d-801a-d0b52f2e83e1}", "opennewwindow"));
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
 // ───── interface language ─────
 pub static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Picks the Ukrainian or the English text for messages that come from the core.

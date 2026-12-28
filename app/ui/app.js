@@ -477,6 +477,19 @@ function ctxMenu(at) {
 }
 
 /* ═════════ other dialogs ═════════ */
+/* Self-test of "default file manager": what the registry says and what really happens when Windows is asked to open a folder. */
+async function fmTest() {
+  const en = LANG === 'en', N = {
+    reg_dir: ['Реєстр: відкривання папок', 'Registry: opening folders'], reg_drive: ['Реєстр: відкривання дисків', 'Registry: opening drives'], reg_wine: ['Реєстр: Win+E і нове вікно', 'Registry: Win+E and new window'],
+    open_folder: ['Програма просить відкрити папку', 'A program asks to open a folder'], explorer_path: ['Запуск «explorer.exe папка»', 'Running "explorer.exe folder"'],
+    reveal: ['«Показати в папці» (з виділенням файла)', '"Show in folder" (with the file selected)'], explorer_select: ['Запуск «explorer.exe /select,файл»', 'Running "explorer.exe /select,file"'],
+    new_window: ['Нове вікно Провідника (те, що робить Win+E)', 'New File Explorer window (what Win+E does)'] };
+  island(en ? 'Testing, about 10–25 s. File Explorer windows may open.' : 'Перевіряю, 10–25 с. Можуть відкритися вікна Провідника.');
+  let r; try { r = await api.call('fm_test'); } catch (er) { return fail(er); }
+  closeTop();
+  dlg({ title: en ? 'Default file manager: test' : 'Стандартний файловий менеджер: перевірка', cls: 'wide', ok: '', cancel: L(154),
+    html: `<table class="t" style="width:100%">${r.map(c => `<tr><td style="width:26px;color:var(--${c.ok ? 'good' : 'warn'})">${c.ok ? '✓' : '✕'}</td><td>${(N[c.id] || [c.id, c.id])[en ? 1 : 0]}</td><td style="opacity:.6;max-width:420px;user-select:text" title="${esc(c.detail)}">${esc(c.detail) || (c.ok ? (en ? 'arrived here' : 'надійшло сюди') : (en ? 'went to File Explorer' : 'пішло до Провідника'))}</td></tr>`).join('')}</table>` });
+}
 function settings() {
   const c = S.cfg, yn = (id, v, a = L(151), b = L(152)) => seg(id, [['1', a], ['0', b]], v ? 1 : 0);
   dlg({ title: L(153), ok: '', cancel: L(154), focus: false, html: `<div style="margin-bottom:14px">${seg('tabsel', [['0', L(43)], ['1', L(40)], ['2', L(186)], ['3', L(187)]], '0')}</div>
@@ -484,7 +497,7 @@ function settings() {
    <div class="fld page"><label>${LANG === 'en' ? 'Language' : 'Мова'}</label>${seg('c-lang', [['uk', 'Українська'], ['en', 'English']], LANG)}<label>${L(155)}</label>${seg('c-theme', [['auto', L(188)], ['light', L(189)], ['dark', L(190)]], c.theme)}<label>${L(156)}</label>${yn('c-color', c.color, L(199), L(200))}<label>${L(157)}</label>${seg('c-glass', [['acrylic', L(157)], ['blur', L(193)], ['mica', 'Mica'], ['none', L(194)]], c.glass)}<label>${L(158)}</label><input type="range" id="c-alpha" min="0" max="100" value="${c.alpha}"><label></label><span class="hint" style="margin:-6px 0 0">${L(159)}</span><label>${L(160)}</label>${seg('c-dense', [['normal', L(195)], ['compact', L(196)]], c.dense)}<label>${L(318)}</label>${seg('c-selmark', [['text', L(319)], ['fill', L(320)]], c.selmark)}<label>${L(161)}</label>${yn('c-side', c.side, L(197), L(198))}<label>${L(162)}</label>${yn('c-cmd', c.cmd, L(197), L(198))}<label>${L(163)}</label>${yn('c-fk', c.fk, L(197), L(198))}<label>${L(164)}</label>${yn('c-motion', c.motion, L(199), L(200))}</div>
    <div class="fld page"><label>${L(165)}</label>${yn('c-hidden', c.hidden, L(201), L(202))}<label>${L(166)}</label>${yn('c-system', c.system, L(201), L(202))}<label>${L(167)}</label>${seg('c-dirSize', [['off', L(203)], ['manual', L(204)], ['auto', L(205)]], c.dirSize)}<label>${L(168)}</label>${seg('c-units', [['1024', L(206)], ['1000', L(207)]], c.units)}<label>${L(169)}</label>${yn('c-dirsFirst', c.dirsFirst, L(208), L(209))}<label>${L(170)}</label>${seg('c-date', [['dmy', '27.12.2026'], ['iso', '2026-12-27']], c.date)}</div>
    <div class="fld page"><label>${L(171)}</label>${seg('c-qs', [['letters', L(210)], ['cmd', L(211)]], c.qs)}<label>${L(172)}</label>${seg('c-rclick', [['menu', L(212)], ['select', L(213)]], c.rclick)}<label>${L(173)}</label>${yn('c-recycle', c.recycle, L(214), L(215))}<label>${L(174)}</label>${yn('c-confirmDel', c.confirmDel)}<label>${L(175)}</label><input class="in" id="c-editor" value="${esc(c.editor)}" placeholder="${L(176)}"></div>
-   <div class="fld page"><label>${L(177)}</label>${yn('c-tray', c.tray, L(216), L(217))}<label>${L(178)}</label>${seg('c-auto', [['1', L(218)], ['0', L(152)]], 0)}<label>${L(179)}</label>${seg('c-deffm', [['1', L(151)], ['0', L(152)]], 0)}<label>${L(180)}</label>${seg('c-wine', [['1', L(151)], ['0', L(152)]], 0)}<label></label><span class="hint" style="margin:-4px 0 0">${L(181)}</span><label>${L(182)}</label><span>${ARCH ? esc(ARCH.name) + L(219) : L(136)}</span><label>${L(183)}</label><span id="ver">…</span><label>${L(184)}</label><span>%LocalAppData%\\GlassCommander\\state.json</span><label></label><span class="hint" style="margin:0">${L(185)}</span></div>
+   <div class="fld page"><label>${L(177)}</label>${yn('c-tray', c.tray, L(216), L(217))}<label>${L(178)}</label>${seg('c-auto', [['1', L(218)], ['0', L(152)]], 0)}<label>${L(179)}</label>${seg('c-deffm', [['1', L(151)], ['0', L(152)]], 0)}<label>${L(180)}</label>${seg('c-wine', [['1', L(151)], ['0', L(152)]], 0)}<label></label><span class="hint" style="margin:-4px 0 0">${L(181)}</span><label></label><span><button class="pill" id="fmtest">${LANG === 'en' ? 'Test…' : 'Перевірити…'}</button></span><label>${L(182)}</label><span>${ARCH ? esc(ARCH.name) + L(219) : L(136)}</span><label>${L(183)}</label><span id="ver">…</span><label>${L(184)}</label><span>%LocalAppData%\\SpaceExplore\\state.json</span><label></label><span class="hint" style="margin:0">${L(185)}</span></div>
    </div></div>`,
     init(el) {
       const pages = $('.pages', el), track = $('.track', el), show = i => { [...track.children].forEach((pg, k) => { pg.inert = k !== i; }); pages.scrollLeft = 0; track.style.transform = `translateX(${-i * 100}%)`; pages.style.height = track.children[i].offsetHeight + 'px'; };
@@ -493,6 +506,7 @@ function settings() {
       const setSeg = (id, on) => { const sg = $('#' + id, el); if (!sg) return; sg.dataset.v = on ? '1' : '0'; $$('button', sg).forEach(b => b.classList.toggle('on', b.dataset.v === sg.dataset.v)); segSync(el); };
       api.call('fm_status').then(([a, b]) => { setSeg('c-deffm', a); setSeg('c-wine', b); }).catch(() => {});
       api.call('get_autostart').then(on => { const sg = $('#c-auto', el); if (!sg) return; sg.dataset.v = on ? '1' : '0'; $$('button', sg).forEach(b => b.classList.toggle('on', b.dataset.v === sg.dataset.v)); segSync(el); }).catch(() => {});
+      $('#fmtest', el).onclick = fmTest;
       const upd = ev => {
         const id = ev.target.id; if (id === 'tabsel') return show(+ev.target.dataset.v);
         if (id === 'c-deffm' || id === 'c-wine') { api.call(id === 'c-deffm' ? 'set_default_fm' : 'set_win_e', { on: ev.target.dataset.v === '1' }).then(() => island(ev.target.dataset.v === '1' ? L(221) : L(222)), fail); return; }
