@@ -1,0 +1,36 @@
+# Builds Space.explore on Windows, packs the installer and publishes a release.
+# Started by hand: Actions → Release → Run workflow.
+name: Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Build
+        working-directory: app
+        run: cargo build --release
+      - name: Pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item app/target/release/SpaceExplore.exe dist/
+          if (Test-Path app/target/release/WebView2Loader.dll) { Copy-Item app/target/release/WebView2Loader.dll dist/ }
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DVERSION=${{ steps.v.outputs.version }}" installer\installer.nsi
+          Compress-Archive -Path dist\* -DestinationPath "SpaceExplore-${{ steps.v.outputs.version }}-portable.zip"
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          gh release create "v$v" "installer/SpaceExplore-$v-setup.exe" "SpaceExplore-$v-portable.zip" --title "Space.explore $v" --notes "Installer: SpaceExplore-$v-setup.exe. No administrator rights needed; Windows may warn about an unknown publisher because the file is not signed. Portable: unpack the zip into one folder."

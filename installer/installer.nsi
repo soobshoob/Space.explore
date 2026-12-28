@@ -71,7 +71,7 @@ Section "$(SecApp)" SEC_APP
   Sleep 400
   SetOutPath "$INSTDIR"
   File "${SRC}\${EXE}"
-  File "${SRC}\WebView2Loader.dll"
+  File /nonfatal "${SRC}\WebView2Loader.dll"   ; present only in builds that load WebView2 from a separate file
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APP}"
