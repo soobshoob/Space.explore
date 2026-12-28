@@ -609,7 +609,7 @@ const CMDS = [
   ['calc', L(251), L(41), 'Ctrl+L', () => { targets(A()).filter(e => e.d).forEach(sizeOne); island(L(252)); }],
   ['compare', L(253), L(41), 'Shift+F2', compare],
   ['search', L(254), L(42), 'Alt+F7', search], ['hot', L(225), L(42), 'Ctrl+D', hotlist], ['hist', L(227), L(42), 'Alt+↓', histMenu],
-  ['back', L(255), L(42), 'Alt+←', () => histStep(-1)], ['fwd', L(256), L(42), 'Alt+→', () => histStep(1)], ['parent', L(257), L(42), 'Backspace', () => up(S.act)],
+  ['back', L(255), L(42), 'Ctrl+Z · Alt+←', () => histStep(-1)], ['fwd', L(256), L(42), 'Ctrl+Shift+Z · Alt+→', () => histStep(1)], ['parent', L(257), L(42), 'Backspace', () => up(S.act)],
   ['root', L(258), L(42), 'Ctrl+\\', () => { let p = A().path; while (parent(p) !== null) p = parent(p); go(S.act, p); }], ['swap', L(259), L(42), 'Ctrl+U', swap],
   ['same', L(260), L(42), 'Alt+Z', () => go(1 - S.act, A().path)], ['sync', L(261), L(42), 'Alt+S', sync],
   ['drvL', L(262), L(42), 'Alt+F1', () => driveMenu(0)], ['drvR', L(263), L(42), 'Alt+F2', () => driveMenu(1)],
@@ -688,7 +688,7 @@ function combo(e) { let k = e.code; const map = { ArrowUp: 'Up', ArrowDown: 'Dow
   if (/^Key/.test(k)) k = k.slice(3); else if (/^Digit/.test(k)) k = k.slice(5); else if (map[k]) k = map[k]; return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + k; }
 const KEYS = { F1: 'help', F2: 'rename', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'delete', Delete: 'delete', 'Shift+Delete': 'wipe', 'Shift+F8': 'wipe', 'Shift+F6': 'rename', 'Shift+F4': 'mkfile', 'Shift+F2': 'compare', 'Alt+Enter': 'props', 'Alt+F5': 'pack', 'Alt+F9': 'unpack',
   'Ctrl+M': 'mrename', 'Alt+C': 'color', 'Shift+F10': 'menu', ContextMenu: 'menu', 'Ctrl+Shift+C': 'copypath', 'Ctrl+L': 'calc', 'Ctrl+A': 'selall', 'Ctrl+Num-': 'selnone', 'Ctrl+-': 'selnone', 'Num+': 'selmask', 'Num-': 'unselmask', 'Num*': 'selinv', Insert: 'selone', Space: 'selsize',
-  'Alt+F7': 'search', 'Ctrl+D': 'hot', 'Alt+Down': 'hist', 'Alt+Left': 'back', 'Alt+Right': 'fwd', Backspace: 'parent', 'Ctrl+PageUp': 'parent', 'Ctrl+\\': 'root', 'Ctrl+U': 'swap', 'Alt+Z': 'same', 'Alt+S': 'sync', 'Alt+F1': 'drvL', 'Alt+F2': 'drvR',
+  'Alt+F7': 'search', 'Ctrl+D': 'hot', 'Alt+Down': 'hist', 'Alt+Left': 'back', 'Alt+Right': 'fwd', 'Ctrl+Z': 'back', 'Ctrl+Shift+Z': 'fwd', Backspace: 'parent', 'Ctrl+PageUp': 'parent', 'Ctrl+\\': 'root', 'Ctrl+U': 'swap', 'Alt+Z': 'same', 'Alt+S': 'sync', 'Alt+F1': 'drvL', 'Alt+F2': 'drvR',
   'Ctrl+Down': 'cmdline', 'Ctrl+Shift+T': 'term', 'Ctrl+R': 'refresh', 'Ctrl+Shift+P': 'palette', 'Ctrl+Shift+O': 'findhere', 'Ctrl+Shift+F': 'findall', 'Alt+D': 'addr', 'Ctrl+,': 'settings', 'Ctrl+Shift+B': 'sidebar', 'Ctrl+F1': 'brief', 'Ctrl+F2': 'full', 'Ctrl+F3': 'sname', 'Ctrl+F4': 'sext', 'Ctrl+F5': 'sdate', 'Ctrl+F6': 'ssize',
   'Ctrl+Q': 'qview', 'Ctrl+B': 'branch', 'Ctrl+H': 'hidden', 'Ctrl+T': 'tnew', 'Ctrl+W': 'tclose', 'Ctrl+Tab': 'tnext', 'Ctrl+Shift+Tab': 'tprev' };
 document.addEventListener('keydown', e => {
