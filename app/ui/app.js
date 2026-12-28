@@ -367,7 +367,7 @@ function renderChrome() {
 let isT; function island(msg) { const i = $('#island'); i.textContent = msg; i.classList.add('show'); clearTimeout(isT); isT = setTimeout(() => i.classList.remove('show'), 2600); }
 const fail = er => island(String(er && er.message || er));
 const UI = [], win = $('#win');
-function closeTop() { const u = UI.pop(); if (!u) return; u.el.classList.add('out'); setTimeout(() => u.el.remove(), 130); }
+function closeTop() { const u = UI.pop(); if (!u) return; u.onclose && u.onclose(); u.el.classList.add('out'); setTimeout(() => u.el.remove(), 130); }
 function pick({ items, anchor, at, filter, width, title, extra }) {
   const el = document.createElement('div'); el.className = 'pop glass'; if (width) el.style.width = width + 'px';
   el.innerHTML = (filter ? `<input placeholder="${esc(filter)}" spellcheck="false">` : '') + (title ? `<h5>${esc(title)}</h5>` : '') + '<div class="items"></div>';
@@ -445,7 +445,81 @@ async function viewer() { const e = targets(A())[0]; if (!e) return; if (e.d) re
 function edit() { const e = targets(A())[0]; if (!e || e.d) return; api.call('run_program', { exe: S.cfg.editor || 'notepad.exe', args: [full(e)], cwd: e.p }).catch(fail); }
 
 /* ═════════ file operations ═════════ */
-async function fop(ops, o = {}) { if (!ops.length) return; try { await api.call('file_op', { ops, recycle: !!o.recycle, quiet: !!o.quiet }); } catch (er) { fail(er); } A().sel.clear(); await Promise.all([reload(0), reload(1)]); refreshDrives(); }
+/* Copying, moving and deleting. Windows does the work without any window of its own: the question about files that are
+   already there, the progress and the failures are all shown inside this window. */
+const T = (uk, en) => LANG === 'en' ? en : uk; let opN = 0;
+const moved = ops => ops.length && ops.every(o => o.kind === 'move');
+async function fop(ops, o = {}) {
+  if (!ops.length) return false; let merged = [], done = true;
+  const files = ops.filter(x => x.kind === 'copy' || x.kind === 'move');
+  if (files.length && !o.replace) {
+    const kind = files[0].kind; let plan; try { plan = await api.call('file_plan', { items: files, moving: kind === 'move' }); } catch (er) { fail(er); return false; }
+    ops = plan.items.map(x => ({ ...x, kind })); merged = plan.merged;
+    if (plan.bad.length) failures(plan.bad.map(path => ({ path, why: T('не можна помістити сюди або прочитати', 'cannot be put here or read') })));
+    if (plan.clashes.length) {
+      const say = await askClash(plan.clashes, kind, files); if (!say) return false;
+      plan.clashes.forEach((c, i) => { if (say[i] !== 'skip') ops.push({ kind, src: c.src, dst: c.dst, name: c.name, replace: say[i] === 'replace' && !c.mixed }); });
+    }
+  } else if (o.replace) ops = ops.map(x => ({ ...x, replace: true }));
+  if (ops.length || merged.length) done = await runOp(ops, merged, !!o.recycle);
+  A().sel.clear(); await Promise.all([reload(0), reload(1)]); refreshDrives(); return done;
+}
+async function runOp(ops, merged, recycle) {
+  const id = ++opN, k = ops[0] && ops[0].kind, card = opCard(id, k === 'move' ? T('Переміщення', 'Moving') : k === 'delete' ? T('Видалення', 'Deleting') : k === 'copy' ? T('Копіювання', 'Copying') : T('Виконую', 'Working'), ops.length);
+  let r; try { r = await api.call('file_op', { id, ops, recycle, merged }); } catch (er) { fail(er); return false; } finally { card.close(); }
+  if (r.no_bin) return askNoBin(r.no_bin, ops, recycle);
+  if (r.failed.length) failures(r.failed); else if (r.cancelled) island(T('Скасовано. Уже перенесене залишилося на місці', 'Cancelled. What was already done stays'));
+  return !r.cancelled && !r.failed.length;
+}
+/* A card at the bottom with the progress; it comes up only when the work takes noticeable time. */
+const CARDS = new Map();
+function opCard(id, title, n) {
+  const el = document.createElement('div'); el.className = 'opcard glass';
+  el.innerHTML = `<div class="ot"><b>${title}: ${objs(n)}</b><span class="pc"></span><button class="flat" title="${L(58)}">${ic('x', 13)}</button></div><u><i></i></u><small></small>`;
+  $('button', el).onclick = () => { api.call('op_cancel', { id }).catch(() => {}); $('small', el).textContent = T('Зупиняю…', 'Stopping…'); };
+  const t = setTimeout(() => { let box = $('#opcards'); if (!box) { box = document.createElement('div'); box.id = 'opcards'; win.appendChild(box); } box.appendChild(el); }, 350);
+  const c = { set(part, path) { $('u i', el).style.width = (part * 100).toFixed(1) + '%'; $('.pc', el).textContent = Math.round(part * 100) + '%'; if (path) $('small', el).textContent = base(path); }, close() { clearTimeout(t); el.remove(); CARDS.delete(id); } };
+  CARDS.set(id, c); return c;
+}
+/* Files with the same names: replace, skip or keep both, for all at once or one by one. */
+function askClash(list, kind, files) {
+  return new Promise(res => {
+    const one = list.length === 1, say = list.map(() => 'skip'); let each = one, out = null;
+    const to = base(files[0].dst) || files[0].dst, B = [['replace', T('Замінити', 'Replace')], ['skip', T('Пропустити', 'Skip')], ['both', T('Обидва', 'Both')]];
+    const side = (s1, m1, newer, l) => `<div class="${newer ? 'nw' : ''}"><small>${l}</small><span>${fsize(s1)}</span><span>${fdate(m1)}</span>${newer ? `<em>${T('новіший', 'newer')}</em>` : ''}</div>`;
+    const pair = c => c.mixed ? `<div class="cl2"><small>${T('Файл і папка з одним іменем: замінити не можна', 'A file and a folder with one name: cannot be replaced')}</small></div>` : `<div class="cl2">${side(c.s1, c.m1, c.m1 > c.m2 + 2000, T('Новий', 'Incoming'))}${side(c.s2, c.m2, c.m2 > c.m1 + 2000, T('Вже там', 'Already there'))}</div>`;
+    const big = (v, ico, l, h, k) => `<button class="clb" data-all="${v}">${ic(ico, 18)}<span><b>${l}</b><small>${h}</small></span><kbd>${k}</kbd></button>`;
+    const all = one && list[0].mixed ? '' : big('replace', 'copy', T('Замінити', 'Replace'), one ? T('Файл у папці призначення буде перезаписано', 'The file in the destination is overwritten') : T('Файли в папці призначення буде перезаписано', 'The files in the destination are overwritten'), 1);
+    const body = () => each && !one ? `<div class="clist">${list.map((c, i) => `<div class="cli"><div class="cln"><b title="${esc(c.dst + '\\' + c.name)}">${esc(c.name)}</b><div class="seg" data-i="${i}">${B.filter(b => !(c.mixed && b[0] === 'replace')).map(([v, l]) => `<button data-v="${v}" class="${say[i] === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>${pair(c)}</div>`).join('')}</div>`
+      : `${one ? `<div class="cli"><div class="cln"><b>${esc(list[0].name)}</b></div>${pair(list[0])}</div>` : ''}${all}${big('skip', 'fwd', T('Пропустити', 'Skip'), T('Залишити те, що вже є', 'Keep what is already there'), 2)}${big('both', 'filep', T('Залишити обидва', 'Keep both'), T('Нові отримають інше ім\'я', 'The new ones get another name'), 3)}${one ? '' : big('each', 'list', T('Вибрати для кожного', 'Decide for each file'), T('Порівняти розмір і дату', 'Compare size and date'), 4)}`;
+    const answer = v => { out = list.map(c => v === 'replace' && c.mixed ? 'skip' : v); closeTop(); };
+    const draw = el => { $('.dbody', el).innerHTML = body(); $('[data-ok]', el).style.display = each && !one ? '' : 'none'; segSync(el); };
+    dlg({ title: one ? T('Такий файл уже є', 'The file already exists') : T(`${list.length} ${plural(list.length, 'файл уже є', 'файли вже є', 'файлів уже є')}`.replace(/^\d+ /, ''), `${list.length} files already exist`), cls: 'clash', ok: T('Готово', 'Done'), focus: false,
+      html: '', onOk() { if (!each || one) return false; out = say.slice(); },
+      key(e, el) { const b = !(each && !one) && $$('.clb', el), i = b && +e.key - 1; if (b && e.key >= '1' && e.key <= '4') { const x = b.find(y => $('kbd', y).textContent === e.key); if (x) x.click(); return true; }
+        if (b && /^Arrow(Up|Down)$/.test(e.key)) { const at = b.indexOf(document.activeElement); b[(at + (e.key === 'ArrowDown' ? 1 : b.length - 1) + (at < 0 && e.key === 'ArrowUp' ? 1 : 0)) % b.length].focus(); return true; } if (b && e.key === 'Enter') { const x = b.includes(document.activeElement) ? document.activeElement : null; if (x) x.click(); return true; } return false; },
+      init(el) {
+        const h = document.createElement('div'); h.className = 'clh'; h.textContent = `${kind === 'move' ? T('Переміщення', 'Moving') : T('Копіювання', 'Copying')}: ${objs(files.length)} → ${to}`; $('.dbody', el).before(h); draw(el);
+        el.addEventListener('click', e => { const b = e.target.closest('[data-all]'); if (!b) return; if (b.dataset.all === 'each') { each = true; draw(el); } else answer(b.dataset.all); });
+        el.addEventListener('change', e => { const g = e.target.closest('.seg[data-i]'); if (g) say[+g.dataset.i] = g.dataset.v; });
+        const f = $('.clb', el); f && f.focus();
+      } });
+    UI[UI.length - 1].onclose = () => res(out);
+  });
+}
+/* The Recycle Bin cannot take this item (a network drive, too large): deleting it for good is asked separately. */
+function askNoBin(path, ops, recycle) {
+  const net = path.startsWith('\\\\') || (DRIVES.find(d => d.letter === driveOf(path)) || {}).kind === 4, low = x => x.toLowerCase();
+  const same = o => net ? low(driveOf(o.src)) === low(driveOf(path)) : low(o.src) === low(path);   // a network drive has no bin at all: ask once for everything on it
+  return api.call('still_there', { paths: ops.map(o => o.src) }).then(here => new Promise(res => {
+    const left = ops.filter((o, i) => here[i]), gone = left.filter(same), rest = left.filter(o => !same(o)); let yes = false; if (!gone.length) return res(false);
+    dlg({ title: `${T('Видалити назавжди', 'Delete permanently')} ${gone.length === 1 ? `«${esc(base(gone[0].src))}»` : objs(gone.length)}?`, ok: L(53), html: `<div style="opacity:.75">${net ? T('На мережевому диску немає кошика.', 'A network drive has no Recycle Bin.') : T('Елемент завеликий для кошика.', 'The item is too large for the Recycle Bin.')}</div>`, onOk() { yes = true; } });
+    UI[UI.length - 1].onclose = async () => { if (!yes) return res(false); const ok = await runOp(gone, [], false); res(rest.length ? await runOp(rest, [], recycle) && ok : ok); };
+  }), () => false);
+}
+function failures(list) {
+  dlg({ title: T('Не вдалося', 'Not done') + ': ' + objs(list.length), ok: '', cancel: L(154), html: `<div class="clist">${list.slice(0, 200).map(f => `<div class="cli"><div class="cln"><b title="${esc(f.path)}">${esc(base(f.path) || f.path)}</b><small>${esc(f.why)}</small></div></div>`).join('')}</div>` });
+}
 const isDir = async path => { try { await api.call('list_dir', { path }); return true; } catch (e) { return false; } };
 function transfer(move) {
   const t = A(), o = O(), src = targets(t); if (!src.length) return island(L(71)); if (o.mode === 'trash') return island(L(317)); const one = src.length === 1;
@@ -477,7 +551,7 @@ function mk(isFile, open = true) {
 }
 function del(permanent) {
   const t = A(), src = targets(t); if (!src.length) return; const inBin = t.mode === 'trash', one = src.length === 1, bin = S.cfg.recycle && !permanent && !inBin;
-  const run = async () => { await fop(src.map(e => ({ kind: 'delete', src: full(e) })), { recycle: bin, quiet: true }); if (inBin) api.call('trash_forget', { rids: src.map(full) }).catch(() => {}); };
+  const run = async () => { await fop(src.map(e => ({ kind: 'delete', src: full(e) })), { recycle: bin }); if (inBin) api.call('trash_forget', { rids: src.map(full) }).catch(() => {}); };
   if (!S.cfg.confirmDel && bin) return run();
   dlg({ title: L(87) + (one ? `«${esc(src[0].n)}»` : objs(src.length)) + '?', ok: L(53), html: `<div style="opacity:.75">${bin ? L(88) : L(89)}${one && src[0].d ? L(90) : ''}</div>`, onOk: run });
 }
@@ -500,14 +574,18 @@ async function trash(p = S.act) {
 async function trashRestore() {
   const t = A(), src = targets(t).filter(e => e.rid); if (!src.length) return;
   try { for (const d of new Set(src.map(e => e.p))) await api.call('mkdirs', { path: d }); } catch (er) { return fail(er); }
-  await fop(src.map(e => ({ kind: 'move', src: e.rid, dst: e.p, name: e.n })));
-  api.call('trash_forget', { rids: src.map(e => e.rid) }).catch(() => {}); island(L(315) + src.length);
+  const done = await fop(src.map(e => ({ kind: 'move', src: e.rid, dst: e.p, name: e.n })));
+  api.call('trash_forget', { rids: src.map(e => e.rid) }).catch(() => {}); if (done) island(L(315) + src.length); 
 }
 async function trashEmpty() { try { await api.call('trash_empty'); } catch (er) { fail(er); } await Promise.all([reload(0), reload(1)]); refreshDrives(); }
 /* The Windows clipboard, shared with File Explorer and every other program, and the other things File Explorer does with a file. */
 const realItems = t => targets(t).filter(e => !e.rid);
 function clip(verb) { const t = A(), src = realItems(t); if (!src.length || t.mode === 'trash') return; api.call('shell_verb', { paths: src.map(full), verb }).then(() => island(L(verb === 'cut' ? 339 : 338) + src.length)).catch(fail); }
-function clipPaste() { const t = A(); if (t.mode) return island(L(314)); api.call('shell_verb', { paths: [t.path], verb: 'paste' }).catch(fail); }
+async function clipPaste() {
+  const t = A(), dst = t.path; if (t.mode) return island(L(314)); let files = [], cut = false; try { [files, cut] = await api.call('clipboard_files'); } catch (er) { return fail(er); }
+  if (!files.length) return api.call('shell_verb', { paths: [dst], verb: 'paste' }).catch(fail);   // not plain files (a mail attachment, for example): Windows knows how
+  t.focus = base(files[0]); const done = await fop(files.map(src => ({ kind: cut ? 'move' : 'copy', src, dst, name: '' }))); if (cut && done) api.call('clipboard_clear').catch(() => {});
+}
 function shellDo(verb) { const t = A(), src = realItems(t); if (!src.length) return; api.call('shell_verb', { paths: src.map(full), verb }).catch(fail); }
 const ROTATABLE = /^(jpe?g|png|bmp|gif|tiff?)$/;
 async function branch() {
@@ -553,7 +631,7 @@ function sync() {
   const rows = [...new Set([...fl.keys(), ...fr.keys()])].sort(collator.compare).map(k => { const a = fl.get(k), b = fr.get(k); return { a, b, dir: !b ? '→' : !a ? '←' : a.m > b.m + 2000 ? '→' : b.m > a.m + 2000 ? '←' : a.s !== b.s ? '≠' : '=' }; });
   const todo = rows.filter(x => x.dir === '→' || x.dir === '←');
   dlg({ title: L(129), cls: 'wide', ok: L(130), html: `<div style="opacity:.65;margin-bottom:10px">${esc(l.path)} ⇄ ${esc(r.path)} ${L(131)} ${todo.length}${L(132)}</div><div style="max-height:340px;overflow:auto"><table class="t"><tr><th>${L(133)}</th><th>${L(19)}</th><th></th><th>${L(19)}</th><th>${L(134)}</th></tr>${rows.filter(x => x.dir !== '=').slice(0, 500).map(x => `<tr><td>${x.a ? esc(x.a.n) : ''}</td><td>${x.a ? fdate(x.a.m) : ''}</td><td class="ok" style="font-weight:600;text-align:center">${x.dir}</td><td>${x.b ? fdate(x.b.m) : ''}</td><td>${x.b ? esc(x.b.n) : ''}</td></tr>`).join('') || L(135)}</table></div>`,
-    onOk() { fop(todo.map(x => x.dir === '→' ? { kind: 'copy', src: full(x.a), dst: r.path, name: '' } : { kind: 'copy', src: full(x.b), dst: l.path, name: '' }), { quiet: true }); } });
+    onOk() { fop(todo.map(x => x.dir === '→' ? { kind: 'copy', src: full(x.a), dst: r.path, name: '' } : { kind: 'copy', src: full(x.b), dst: l.path, name: '' }), { replace: true }); } });
 }
 
 /* ═════════ archives: NanaZip or 7-Zip ═════════ */
@@ -884,14 +962,15 @@ win.addEventListener('pointerdown', e => {
   if (grab && !e.ctrlKey && !e.shiftKey) { const t = tabOf(pp), en = t.e[+row.dataset.i]; if (en && !en.up && !en.rid) { dragOut = { p: pp, i: +row.dataset.i, cx: e.clientX, cy: e.clientY }; return; } }
   marq = { p: +box.closest('.panel').dataset.p, box, id: e.pointerId, x0: e.clientX - r.left + box.scrollLeft, y0: e.clientY - r.top + box.scrollTop, cx: e.clientX, cy: e.clientY, mx: e.clientX, my: e.clientY, on: false, add: e.ctrlKey || e.shiftKey };
 });
-let dragOut = null;
+const dropHint = () => { $$('.drop').forEach(x => x.classList.remove('drop')); const b = document.getElementById('drophint'); b && b.remove(); };
+let dragPaths = [], dragOut = null, dragOwn = false;   // dragOwn: what is being dragged started in this window
 window.addEventListener('pointermove', e => {
   if (dragOut && Math.abs(e.clientX - dragOut.cx) + Math.abs(e.clientY - dragOut.cy) >= 6) {
     const d = dragOut, t = tabOf(d.p), en = t.e[d.i]; dragOut = null; if (!en) return;
     if (!t.sel.has(full(en))) { t.sel.clear(); t.cur = d.i; } if (S.act !== d.p) { S.act = d.p; render(); } else scheduleDraw();
     const paths = (t.sel.size ? t.e.filter(x => !x.up && t.sel.has(full(x))) : [en]).map(full);
     window._marq = true; setTimeout(() => { window._marq = false; }, 4000);   // the click that ends the drag is not a click on a row
-    api.call('drag_out', { paths }).catch(er => { window._marq = false; fail(er); }); return;
+    dragOwn = true; dragPaths = paths; api.call('drag_out', { paths }).catch(er => { window._marq = false; fail(er); }); return;
   }
   const m = marq; if (!m) return; m.mx = e.clientX; m.my = e.clientY;
   if (!m.on) {
@@ -971,15 +1050,32 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyCfg);
   [0, 1].forEach(p => api.call('watch', { panel: p, path: tabOf(p).path }).catch(() => {}));
   api.on('fs-changed', p => { if (!tabOf(p).mode) reload(p); });
   api.on('open-path', openArg);
-  api.on('drag-done', () => { setTimeout(() => { window._marq = false; }, 0); });
-  // Files dropped into the window, from another program or from the other panel, are copied into the folder under the pointer.
+  api.on('drag-done', () => { setTimeout(() => { window._marq = false; }, 0); setTimeout(() => { dragOwn = false; dropHint(); }, 200); });
+  api.on('op-progress', x => { const c = CARDS.get(x.id); c && c.set(x.part, x.path); });
+  // Files dropped into the window go into the folder under the pointer. Dragged inside the window they are moved within a drive
+  // and copied to another one, as in File Explorer; from another program they are copied. Ctrl always copies, Shift always moves.
+  const dropAt = (d, paths) => {
+    if (!d || !d.position || UI.length) return null; const k = window.devicePixelRatio || 1, at = document.elementFromPoint(d.position.x / k, d.position.y / k), pe = at && at.closest('.panel'); if (!pe) return null;
+    const p = +pe.dataset.p, t = tabOf(p), low = x => x.toLowerCase(), cr = at.closest('[data-cr]'), tb = at.closest('[data-tab]'), row = at.closest('.r'), en = row && t.e[+row.dataset.i]; let into = t.path, mark = null;
+    if (cr) { into = cr.dataset.cr; mark = cr; } else if (tb) { const x = S.panels[p].tabs[+tb.dataset.tab]; if (x.mode) return { p, no: true }; into = x.path; mark = tb; } else if (t.mode) return { p, no: true };
+    else if (en && en.d && !en.rid && !(paths || dragOwn && dragPaths || []).some(x => low(norm(x)) === low(full(en)))) { into = en.up ? parent(t.path) || t.path : full(en); mark = row; }
+    return { p, into, mark };
+  };
+  const dropMove = (paths, into, keys) => keys[0] ? false : keys[1] ? true : dragOwn && paths.every(x => driveOf(norm(x)).toLowerCase() === driveOf(into).toLowerCase());
+  let keysAt = 0, keysNow = [false, false];
+  const over = d => {
+    const h = dropAt(d); dropHint(); if (!h || h.no) return; if (h.mark) h.mark.classList.add('drop');
+    if (Date.now() - keysAt > 90) { keysAt = Date.now(); api.call('drag_keys').then(k => { keysNow = k; }).catch(() => {}); }
+    if (!dragOwn) return; const b = document.createElement('div'); b.id = 'drophint'; const k = window.devicePixelRatio || 1;
+    b.textContent = `${dropMove(dragPaths, h.into, keysNow) ? T('Перемістити до', 'Move to') : T('Копіювати до', 'Copy to')} «${base(h.into) || h.into}»`; b.style.transform = `translate(${d.position.x / k + 18}px, ${d.position.y / k + 26}px)`; document.body.append(b);
+  };
+  api.on('tauri://drag-enter', over); api.on('tauri://drag-over', over); api.on('tauri://drag-leave', () => dropHint());
   api.on('tauri://drag-drop', async d => {
-    if (!d || !d.paths || !d.paths.length || UI.length) return; const k = window.devicePixelRatio || 1, at = document.elementFromPoint(d.position.x / k, d.position.y / k), pe = at && at.closest('.panel'); if (!pe) return;
-    const p = +pe.dataset.p, t = tabOf(p); if (t.mode) return island(L(314));
-    const row = at.closest('.r'), en = row && t.e[+row.dataset.i], into = en && en.d && !en.up && !d.paths.some(x => norm(x).toLowerCase() === full(en).toLowerCase()) ? full(en) : t.path;
-    const src = d.paths.map(norm).filter(x => (parent(x) || '').toLowerCase() !== into.toLowerCase() && x.toLowerCase() !== into.toLowerCase()); if (!src.length) return;
-    if (S.act !== p) { S.act = p; render(); }
-    await fop(src.map(x => ({ kind: 'copy', src: x, dst: into })), {});
+    dropHint(); if (!d || !d.paths || !d.paths.length) return; const own = dragOwn, h = dropAt(d, d.paths); if (!h) return; if (h.no) return island(L(314));
+    const keys = await api.call('drag_keys').catch(() => [false, false]); dragOwn = own; const move = dropMove(d.paths, h.into, keys), into = h.into.toLowerCase();
+    const src = d.paths.map(norm).filter(x => (parent(x) || '').toLowerCase() !== into && x.toLowerCase() !== into); if (!src.length) return;
+    if (S.act !== h.p) { S.act = h.p; render(); }
+    await fop(src.map(x => ({ kind: move ? 'move' : 'copy', src: x, dst: h.into, name: '' })));
   });
   const arg = await api.call('startup_path').catch(() => null); if (arg) openArg(arg);
   if (!st) setTimeout(() => island(L(309)), 600);

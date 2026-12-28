@@ -22,7 +22,7 @@
 
 Логіка й клавіші Total Commander, вигляд родини Space (разом зі Space.pdf і Space.desk). Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Провідник не замінює, якщо ви самі цього не ввімкнете.
 
-**Стан:** версія 0.4.3, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
+**Стан:** версія 0.4.4, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
 
 ### Встановлення
 
@@ -38,7 +38,7 @@
 |---|---|
 | **Панелі** | Дві панелі, вкладки, історія, обране, вісім виглядів папки з ескізами (від величезних значків до таблиці), сортування. У вузькому вікні — одна панель, друга виїжджає зі стрілки на межі. |
 | **Бічна панель** | Обране, місця, диски, недавні папки й файли. Розділи можна переставляти й ховати. |
-| **Файли** | Копіювання, переміщення, видалення й перейменування механізмом Windows: його вікно перебігу, кошик, запит у разі збігу імен. |
+| **Файли** | Копіювання, переміщення, видалення й перейменування механізмом Windows, але без його вікон: перебіг, запит у разі збігу імен і помилки показує саме вікно програми. |
 | **Пошук** | Ctrl Shift P: команди, перехід за шляхом, файли. `f ім'я` — у поточній папці, `fa ім'я` — на всьому комп'ютері за індексом імен у пам'яті. |
 | **Виділення** | Ctrl-клацання, Insert, маски, прямокутник мишею. Клацання будь-де знімає виділення. |
 | **Кошик** | Відкривається в панелі: відновити, видалити назавжди, очистити. |
@@ -51,7 +51,7 @@ F1 показує всі клавіші.
 
 ### Чого ще немає
 
-Вхід в архів як у папку, дерево каталогів, FTP, власна черга копіювання.
+Вхід в архів як у папку, дерево каталогів, FTP.
 
 ### Збирання
 
@@ -72,7 +72,7 @@ F1 показує всі клавіші.
 
 The logic and keys of Total Commander, the look of the Space family (next to Space.pdf and Space.desk). Rust core, Tauri 2 window, no UI framework. It does not replace File Explorer unless you turn that on yourself.
 
-**Status:** version 0.4.3, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
+**Status:** version 0.4.4, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
 
 ### Install
 
@@ -88,7 +88,7 @@ Needs Windows 10 or 11 (64-bit) and the WebView2 Runtime; Windows 11 has it buil
 |---|---|
 | **Panels** | Two panels, tabs, history, favorites, eight folder views with thumbnails (from extra large icons to details), sorting. In a narrow window one panel shows and the other slides in from the edge arrow. |
 | **Sidebar** | Favorites, places, drives, recent folders and files. Sections can be reordered and hidden. |
-| **Files** | Copy, move, delete and rename through the Windows mechanism: its progress window, Recycle Bin and name-conflict prompt. |
+| **Files** | Copy, move, delete and rename through the Windows mechanism, without its windows: progress, the question about same-named files and failures are shown inside the app. |
 | **Search** | Ctrl Shift P: commands, go to path, files. `f name` searches the current folder, `fa name` the whole computer through an in-memory name index. |
 | **Selection** | Ctrl-click, Insert, masks, a rectangle dragged with the mouse. A click anywhere clears it. |
 | **Recycle Bin** | Opens in a panel: restore, delete permanently, empty. |
@@ -101,7 +101,7 @@ F1 lists all keys.
 
 ### Not there yet
 
-Entering an archive as a folder, a folder tree, FTP, an own copy queue.
+Entering an archive as a folder, a folder tree, FTP.
 
 ### Building
 

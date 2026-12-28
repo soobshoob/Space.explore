@@ -100,47 +100,280 @@ pub struct Op {
     pub dst: String, // destination folder
     #[serde(default)]
     pub name: String, // new name, if needed
+    #[serde(default)]
+    pub replace: bool, // the user agreed to overwrite the namesake
 }
 
 /// Returns true if the user cancelled or skipped something.
-pub fn file_op(owner: isize, ops: &[Op], recycle: bool, quiet: bool) -> R<bool> {
+/// What a running operation tells the window, and how the window stops it.
+#[derive(Default)]
+pub struct OpState {
+    pub cancel: std::sync::atomic::AtomicBool,
+    failed: std::sync::Mutex<Vec<Failure>>,
+    /// Set when an item cannot go to the Recycle Bin: nothing is deleted for good without asking.
+    no_bin: std::sync::Mutex<Option<String>>,
+}
+#[derive(Serialize, Clone)]
+pub struct Failure {
+    path: String,
+    why: String,
+}
+#[derive(Serialize)]
+pub struct OpResult {
+    cancelled: bool,
+    failed: Vec<Failure>,
+    no_bin: Option<String>,
+}
+type Report = std::sync::Arc<dyn Fn(f64, &str) + Send + Sync>;
+
+/// Listens to the Windows copy engine: progress, failures and the item being worked on.
+#[windows::core::implement(IFileOperationProgressSink)]
+struct Sink {
+    state: std::sync::Arc<OpState>,
+    report: Report,
+    recycle: bool,
+    from: f64, // the share of the whole job this part starts at and takes
+    span: f64,
+    now: std::sync::Mutex<String>,
+}
+fn item_path(it: &windows::core::Ref<IShellItem>) -> String {
+    let Some(it) = it.as_ref() else { return String::new() };
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let result = file_op_inner(owner, ops, recycle, quiet);
-        CoUninitialize();
-        result.map_err(|x| x.message())
+        let Ok(p) = it.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) else { return String::new() };
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
+impl Sink {
+    fn go(&self) -> windows::core::Result<()> {
+        if self.state.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
+        Ok(())
+    }
+    fn pre(&self, it: &windows::core::Ref<IShellItem>) -> windows::core::Result<()> {
+        *self.now.lock().unwrap() = item_path(it);
+        self.go()
+    }
+    fn post(&self, it: &windows::core::Ref<IShellItem>, hr: windows::core::HRESULT) -> windows::core::Result<()> {
+        if hr.is_err() && hr != windows::Win32::Foundation::E_ABORT && hr != COPYENGINE_E_USER_CANCELLED && hr != COPYENGINE_E_CANCELLED {
+            self.state.failed.lock().unwrap().push(Failure { path: item_path(it), why: why(hr) });
+        }
+        self.go()
+    }
+}
+/// The copy engine's codes in words; for the rest, what Windows says.
+fn why(hr: windows::core::HRESULT) -> String {
+    let t = match hr {
+        COPYENGINE_E_SHARING_VIOLATION_SRC | COPYENGINE_E_SHARING_VIOLATION_DEST => tr("файл відкрито в іншій програмі", "the file is open in another program"),
+        COPYENGINE_E_ACCESS_DENIED_SRC | COPYENGINE_E_ACCESS_DENIED_DEST | COPYENGINE_E_REQUIRES_ELEVATION => tr("немає доступу", "access denied"),
+        COPYENGINE_E_DISK_FULL | COPYENGINE_E_DISK_FULL_CLEAN | COPYENGINE_E_REMOVABLE_FULL => tr("на диску немає місця", "the disk is full"),
+        COPYENGINE_E_FILE_TOO_LARGE => tr("файл завеликий для цього диска", "the file is too large for this disk"),
+        COPYENGINE_E_PATH_TOO_DEEP_SRC | COPYENGINE_E_PATH_TOO_DEEP_DEST | COPYENGINE_E_NEWFILE_NAME_TOO_LONG => tr("задовгий шлях", "the path is too long"),
+        COPYENGINE_E_PATH_NOT_FOUND_SRC | COPYENGINE_E_PATH_NOT_FOUND_DEST => tr("не знайдено", "not found"),
+        COPYENGINE_E_NET_DISCONNECT_SRC | COPYENGINE_E_NET_DISCONNECT_DEST => tr("немає зв'язку з мережевим диском", "the network drive is not reachable"),
+        _ => "",
+    };
+    if !t.is_empty() {
+        return t.to_string();
+    }
+    let m = hr.message();
+    if m.trim().is_empty() { format!("{:#010X}", hr.0) } else { m.trim().to_string() }
+}
+type Sh<'a> = windows::core::Ref<'a, IShellItem>;
+type Res = windows::core::Result<()>;
+use windows::core::HRESULT;
+impl IFileOperationProgressSink_Impl for Sink_Impl {
+    fn StartOperations(&self) -> Res {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> Res {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, it: Sh, _: &PCWSTR) -> Res {
+        self.pre(&it)
+    }
+    fn PostRenameItem(&self, _: u32, it: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
+        self.post(&it, hr)
+    }
+    fn PreMoveItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR) -> Res {
+        self.pre(&it)
+    }
+    fn PostMoveItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
+        self.post(&it, hr)
+    }
+    fn PreCopyItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR) -> Res {
+        self.pre(&it)
+    }
+    fn PostCopyItem(&self, _: u32, it: Sh, _: Sh, _: &PCWSTR, hr: HRESULT, _: Sh) -> Res {
+        self.post(&it, hr)
+    }
+    fn PreDeleteItem(&self, flags: u32, it: Sh) -> Res {
+        // Without this flag the item would be destroyed instead of recycled (a network drive, a file larger than the bin).
+        if self.recycle && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            self.state.no_bin.lock().unwrap().get_or_insert(item_path(&it));
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
+        self.pre(&it)
+    }
+    fn PostDeleteItem(&self, _: u32, it: Sh, hr: HRESULT, _: Sh) -> Res {
+        self.post(&it, hr)
+    }
+    fn PreNewItem(&self, _: u32, _: Sh, _: &PCWSTR) -> Res {
+        self.go()
+    }
+    fn PostNewItem(&self, _: u32, _: Sh, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Sh) -> Res {
+        self.go()
+    }
+    fn UpdateProgress(&self, total: u32, sofar: u32) -> Res {
+        let part = if total > 0 { (sofar as f64 / total as f64).min(1.0) } else { 0.0 };
+        (self.report)(self.from + self.span * part, &self.now.lock().unwrap());
+        self.go()
+    }
+    fn ResetTimer(&self) -> Res {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> Res {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> Res {
+        Ok(())
     }
 }
 
-unsafe fn file_op_inner(owner: isize, ops: &[Op], recycle: bool, quiet: bool) -> windows::core::Result<bool> {
+/// Runs the operations through the Windows copy engine without any window of its own (only the administrator prompt can
+/// appear). The app has asked about same-named files beforehand: `replace` marks those to be overwritten; should a
+/// namesake turn up in the meantime, the new file gets another name and nothing is lost.
+/// `merged`: folders whose contents were moved into a namesake; those left empty are removed.
+pub fn file_op(owner: isize, ops: &[Op], recycle: bool, merged: &[String], state: std::sync::Arc<OpState>, report: Report) -> R<OpResult> {
+    let (over, plain): (Vec<&Op>, Vec<&Op>) = ops.iter().partition(|o| o.replace);
+    let share = plain.len() as f64 / ops.len().max(1) as f64;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut result = Ok(());
+        for (list, replace, from, span) in [(plain, false, 0.0, share), (over, true, share, 1.0 - share)] {
+            if list.is_empty() || result.is_err() || state.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
+            result = file_op_inner(owner, &list, recycle, replace, Sink { state: state.clone(), report: report.clone(), recycle, from, span, now: Default::default() });
+        }
+        CoUninitialize();
+        let cancelled = state.cancel.load(std::sync::atomic::Ordering::SeqCst);
+        let failed = std::mem::take(&mut *state.failed.lock().unwrap());
+        let no_bin = state.no_bin.lock().unwrap().take();
+        if let Err(x) = result {
+            // The engine also returns an error when it was stopped or when some items failed: those are reported by name.
+            if !cancelled && failed.is_empty() && no_bin.is_none() {
+                return Err(why(x.code()));
+            }
+        }
+        if !cancelled {
+            for d in merged.iter().rev() {
+                let _ = std::fs::remove_dir(d); // only an empty folder goes
+            }
+        }
+        Ok(OpResult { cancelled, failed, no_bin })
+    }
+}
+unsafe fn file_op_inner(owner: isize, ops: &[&Op], recycle: bool, replace: bool, sink: Sink) -> windows::core::Result<()> {
+    let state = sink.state.clone();
     let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-    let mut flags = FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOFX_NOMINIMIZEBOX;
+    let mut flags = FOF_NOCONFIRMMKDIR | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
     if recycle {
         flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
     }
-    if quiet {
-        flags |= FOF_NOCONFIRMATION;
+    if !replace {
+        flags |= FOF_RENAMEONCOLLISION;
     }
     op.SetOperationFlags(flags)?;
     if owner != 0 {
         op.SetOwnerWindow(hw(owner))?;
     }
+    let sink: IFileOperationProgressSink = sink.into();
+    let cookie = op.Advise(&sink)?;
     let item = |p: &str| -> windows::core::Result<IShellItem> { SHCreateItemFromParsingName(&HSTRING::from(p), None) };
+    let mut queued = 0;
     for o in ops {
         let name_h = HSTRING::from(o.name.as_str());
         let name = if o.name.is_empty() { PCWSTR::null() } else { PCWSTR(name_h.as_ptr()) };
-        match o.kind.as_str() {
-            "copy" => op.CopyItem(&item(&o.src)?, &item(&o.dst)?, name, None)?,
-            "move" => op.MoveItem(&item(&o.src)?, &item(&o.dst)?, name, None)?,
-            "delete" => op.DeleteItem(&item(&o.src)?, None)?,
-            "rename" => op.RenameItem(&item(&o.src)?, name, None)?,
-            "new_dir" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_DIRECTORY.0, name, PCWSTR::null(), None)?,
-            "new_file" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_NORMAL.0, name, PCWSTR::null(), None)?,
-            _ => {}
+        if o.kind == "rename" {
+            let src = Path::new(&o.src);
+            let taken = src.with_file_name(&o.name);
+            if taken.symlink_metadata().is_ok() && o.name.to_lowercase() != src.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default() {
+                state.failed.lock().unwrap().push(Failure { path: taken.to_string_lossy().into_owned(), why: tr("таке ім'я вже є", "this name is already taken").into() });
+                continue;
+            }
+        }
+        let added = (|| -> windows::core::Result<()> {
+            match o.kind.as_str() {
+                "copy" => op.CopyItem(&item(&o.src)?, &item(&o.dst)?, name, None),
+                "move" => op.MoveItem(&item(&o.src)?, &item(&o.dst)?, name, None),
+                "delete" => op.DeleteItem(&item(&o.src)?, None),
+                "rename" => op.RenameItem(&item(&o.src)?, name, None),
+                "new_dir" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_DIRECTORY.0, name, PCWSTR::null(), None),
+                "new_file" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_NORMAL.0, name, PCWSTR::null(), None),
+                _ => Ok(()),
+            }
+        })();
+        match added {
+            Ok(()) => queued += 1,
+            Err(x) => state.failed.lock().unwrap().push(Failure { path: o.src.clone(), why: why(x.code()) }),
         }
     }
-    op.PerformOperations()?;
-    Ok(op.GetAnyOperationsAborted()?.as_bool())
+    let done = if queued > 0 { op.PerformOperations() } else { Ok(()) };
+    let _ = op.Unadvise(cookie);
+    done
+}
+
+/// Files on the clipboard, and whether they were cut. Empty when it holds something else.
+pub fn clipboard_files() -> (Vec<String>, bool) {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    let mut files = Vec::new();
+    let mut cut = false;
+    unsafe {
+        // Another program may be holding the clipboard for a moment.
+        if !(0..20).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(15)); false }) {
+            return (files, false);
+        }
+        if let Ok(h) = GetClipboardData(15 /* CF_HDROP */) {
+            let drop = HDROP(h.0);
+            for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                let mut buf = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                let n = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+                files.push(String::from_utf16_lossy(&buf[..n]));
+            }
+        }
+        if let Ok(h) = GetClipboardData(RegisterClipboardFormatW(w!("Preferred DropEffect"))) {
+            let g = HGLOBAL(h.0);
+            if GlobalSize(g) >= 4 {
+                let p = GlobalLock(g) as *const u32;
+                if !p.is_null() {
+                    cut = p.read_unaligned() & 2 != 0; // DROPEFFECT_MOVE
+                    let _ = GlobalUnlock(g);
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    (files, cut)
+}
+/// After cut files have been moved there is nothing left to paste.
+pub fn clipboard_clear() {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard};
+    unsafe {
+        if OpenClipboard(None).is_ok() {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
+}
+/// (Ctrl, Shift) at this moment: while something is dragged, the window gets no key events.
+pub fn drag_keys() -> (bool, bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { (GetAsyncKeyState(0x11) < 0, GetAsyncKeyState(0x10) < 0) }
 }
 
 // ───── launching ─────

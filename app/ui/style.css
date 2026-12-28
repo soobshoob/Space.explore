@@ -257,3 +257,18 @@ body.nocolor #top .logo,body.nocolor.light #top .logo{color:var(--ink)}
 .list.v-content .r{border-bottom-color:var(--line);border-radius:0}.list.v-content .r:hover,.list.v-content .r.sel{border-radius:9px}
 .path .vw{display:flex;align-items:center;gap:3px;height:26px;border-radius:13px;padding:0 8px;margin-left:4px}
 .it.cur span:first-of-type{font-weight:600}
+/* same-named files, progress, dropping */
+.dlg.clash{width:560px}.clh{opacity:.65;margin:-6px 0 12px}
+.clash .dbody,.clist{overflow:auto;scrollbar-width:thin}.clist{max-height:min(52vh,460px)}
+.clb{display:flex;align-items:center;gap:13px;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:13px;padding:9px 12px}
+.clb:hover{background:var(--press2)}.clb:focus{background:var(--press);outline:0}.clb span{flex:1;display:flex;flex-direction:column;gap:1px}.clb b{font-weight:600}.clb small,.cli small{opacity:.6;font-size:12px}.clb kbd{opacity:.45}
+.cli{padding:9px 4px;border-bottom:1px solid var(--line)}.cli:last-child{border-bottom:0}.cli+.clb{margin-top:8px}
+.cln{display:flex;align-items:center;gap:12px;justify-content:space-between}.cln b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.cln small{flex:none;max-width:60%}
+.cl2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:5px;font-size:12.5px;font-variant-numeric:tabular-nums}.cl2>div{display:flex;flex-wrap:wrap;gap:0 9px;opacity:.75}.cl2>div small{width:100%}.cl2 .nw{opacity:1}.cl2 em{font-style:normal;color:var(--good)}body.nocolor .cl2 em{color:inherit;font-weight:600}
+.cl2>small{grid-column:1/-1}
+#opcards{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);z-index:25;display:flex;flex-direction:column;gap:8px;width:min(440px,90%)}
+.opcard{border-radius:16px;padding:10px 12px 11px;animation:in .16s ease-out}.ot{display:flex;align-items:center;gap:10px}.ot b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ot .pc{opacity:.65;font-variant-numeric:tabular-nums}
+.opcard u{display:block;height:4px;border-radius:2px;background:var(--press);margin:7px 0 6px;overflow:hidden}.opcard u i{display:block;height:100%;width:0;border-radius:2px;background:var(--acc);transition:width .12s linear}
+.opcard small{display:block;opacity:.6;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:1.3em}
+.r.drop,.cr.drop,.tab.drop{background:color-mix(in srgb,var(--acc) 28%,transparent)!important;box-shadow:inset 0 0 0 1px var(--acc)}
+#drophint{position:fixed;left:0;top:0;z-index:60;pointer-events:none;height:26px;line-height:26px;padding:0 12px;border-radius:13px;background:var(--ink);color:var(--paper);font-weight:600;white-space:nowrap;max-width:360px;overflow:hidden;text-overflow:ellipsis}

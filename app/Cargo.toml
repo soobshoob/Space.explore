@@ -1,6 +1,6 @@
 [package]
 name = "space-explore"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 
 [[bin]]
@@ -16,10 +16,11 @@ notify = "8"
 tauri = { version = "2", features = ["tray-icon", "custom-protocol", "image-png"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
 windows = { version = "0.62", features = [
   "Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_Registry",
   "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_Shell_Common",
-  "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Ole",
+  "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Ole", "Win32_System_DataExchange", "Win32_System_Memory",
 ] }
 
 [build-dependencies]

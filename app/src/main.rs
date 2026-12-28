@@ -77,15 +77,67 @@ async fn new_file(path: String) -> R<()> {
 async fn rename_many(pairs: Vec<(String, String)>) -> R<Vec<String>> {
     blocking(move || Ok(core::rename_many(&pairs))).await
 }
+/// Operations under way, by the number the window gave them.
+static OPS: std::sync::Mutex<Vec<(u32, std::sync::Arc<shell::OpState>)>> = std::sync::Mutex::new(Vec::new());
+
+#[derive(Clone, serde::Serialize)]
+struct OpProgress {
+    id: u32,
+    part: f64,
+    path: String,
+}
 #[tauri::command]
-async fn file_op(window: WebviewWindow, ops: Vec<shell::Op>, recycle: bool, quiet: bool) -> R<bool> {
+async fn file_op(app: AppHandle, window: WebviewWindow, id: u32, ops: Vec<shell::Op>, recycle: bool, merged: Vec<String>) -> R<shell::OpResult> {
     let h = hwnd(&window);
-    blocking(move || {
-        std::thread::spawn(move || shell::file_op(h, &ops, recycle, quiet))
+    let state = std::sync::Arc::new(shell::OpState::default());
+    OPS.lock().unwrap().push((id, state.clone()));
+    let last = std::sync::Mutex::new(std::time::Instant::now());
+    let report = std::sync::Arc::new(move |part: f64, path: &str| {
+        let mut t = last.lock().unwrap();
+        if t.elapsed().as_millis() >= 80 {
+            *t = std::time::Instant::now();
+            let _ = app.emit("op-progress", OpProgress { id, part, path: path.to_string() });
+        }
+    });
+    let done = blocking(move || {
+        std::thread::spawn(move || shell::file_op(h, &ops, recycle, &merged, state, report))
             .join()
             .map_err(|_| shell::tr("операцію перервано", "the operation was interrupted").to_string())?
     })
+    .await;
+    OPS.lock().unwrap().retain(|(i, _)| *i != id);
+    done
+}
+#[tauri::command]
+fn op_cancel(id: u32) {
+    for (_, s) in OPS.lock().unwrap().iter().filter(|(i, _)| *i == id) {
+        s.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+#[tauri::command]
+async fn file_plan(items: Vec<core::Item>, moving: bool) -> R<core::Plan> {
+    blocking(move || Ok(core::plan(&items, moving))).await
+}
+#[tauri::command]
+async fn clipboard_files() -> R<(Vec<String>, bool)> {
+    blocking(|| Ok(shell::clipboard_files())).await
+}
+#[tauri::command]
+async fn clipboard_clear() -> R<()> {
+    blocking(|| {
+        shell::clipboard_clear();
+        Ok(())
+    })
     .await
+}
+/// For each path, whether something is there.
+#[tauri::command]
+async fn still_there(paths: Vec<String>) -> R<Vec<bool>> {
+    blocking(move || Ok(paths.iter().map(|p| std::path::Path::new(p).symlink_metadata().is_ok()).collect())).await
+}
+#[tauri::command]
+fn drag_keys() -> (bool, bool) {
+    shell::drag_keys()
 }
 
 // ───── launching and system dialogs ─────
@@ -542,7 +594,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, file_thumbs, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

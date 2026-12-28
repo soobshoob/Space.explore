@@ -443,6 +443,81 @@ pub fn rebuild_index(roots: &[String]) {
     INDEX_BUILDING.store(false, Ordering::SeqCst);
 }
 
+// ───── copying and moving: what is already there ─────
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Item {
+    pub src: String,
+    pub dst: String, // destination folder
+    #[serde(default)]
+    pub name: String, // new name, if needed
+}
+/// A file that already has a namesake in the destination: sizes and dates of both, for the question.
+#[derive(Serialize, Debug)]
+pub struct Clash {
+    pub src: String,
+    pub dst: String,
+    pub name: String,
+    pub s1: u64,
+    pub m1: i64,
+    pub s2: u64,
+    pub m2: i64,
+    pub mixed: bool, // a file meets a folder: one cannot replace the other
+}
+#[derive(Serialize, Default, Debug)]
+pub struct Plan {
+    pub items: Vec<Item>,     // nothing in the way
+    pub clashes: Vec<Clash>,  // to be asked about
+    pub merged: Vec<String>,  // moved folders that join a namesake: left empty, they are removed at the end
+    pub bad: Vec<String>,     // impossible: a folder into itself, or unreadable
+}
+/// Compares the items with what the destination holds. Folders with the same name are joined,
+/// so the question is asked about the files inside them, not about the folders.
+pub fn plan(items: &[Item], moving: bool) -> Plan {
+    let mut out = Plan::default();
+    let mut todo: Vec<Item> = items.iter().rev().cloned().collect();
+    let low = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    while let Some(it) = todo.pop() {
+        let src = Path::new(&it.src);
+        let name = if it.name.is_empty() { src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { it.name.clone() };
+        let target = Path::new(&it.dst).join(&name);
+        let Ok(a) = fs::symlink_metadata(src) else {
+            out.bad.push(it.src);
+            continue;
+        };
+        if low(src) == low(&target) {
+            if !moving {
+                out.items.push(it); // a copy next to the original gets a new name
+            }
+            continue;
+        }
+        if a.is_dir() && (format!("{}/", low(Path::new(&it.dst))).replace('\\', "/")).starts_with(&format!("{}/", low(src)).replace('\\', "/")) {
+            out.bad.push(it.src);
+            continue;
+        }
+        let Ok(b) = fs::symlink_metadata(&target) else {
+            out.items.push(it);
+            continue;
+        };
+        if a.is_dir() && b.is_dir() {
+            let Ok(children) = fs::read_dir(src) else {
+                out.bad.push(it.src);
+                continue;
+            };
+            let dst = target.to_string_lossy().into_owned();
+            let mut inside: Vec<Item> = children.flatten().map(|c| Item { src: c.path().to_string_lossy().into_owned(), dst: dst.clone(), name: String::new() }).collect();
+            inside.sort_by(|x, y| y.src.cmp(&x.src));
+            todo.extend(inside);
+            if moving {
+                out.merged.push(it.src);
+            }
+            continue;
+        }
+        let ms = |m: &fs::Metadata| m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+        out.clashes.push(Clash { s1: a.len(), m1: ms(&a), s2: b.len(), m2: ms(&b), mixed: a.is_dir() != b.is_dir(), src: it.src, dst: it.dst, name });
+    }
+    out
+}
+
 // ───── Win held or not ─────
 /// Tells whether a key was pressed together with Win. The release of Win can pass unseen (the screen was locked
 /// with Win+L, a remote desktop took the keys), so the remembered state alone is never trusted: Windows must agree
@@ -735,5 +810,44 @@ mod tests {
         assert!(!c.key(false, true, 9100, true));
         c.key(true, true, 9200, true);
         assert!(c.key(false, true, 9300, true)); // and a real Win+E works again
+    }
+
+    #[test]
+    fn copy_plan() {
+        let root = std::env::temp_dir().join(format!("se-plan-{}", std::process::id()));
+        let w = |p: &str, t: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, t).unwrap();
+        };
+        w("a/one.txt", "1");
+        w("a/two.txt", "22");
+        w("a/dir/same.txt", "333");
+        w("a/dir/new.txt", "4");
+        w("a/thing", "file");
+        w("b/two.txt", "2222");
+        w("b/dir/same.txt", "x");
+        w("b/thing/in.txt", "folder");
+        let p = |s: &str| root.join(s).to_string_lossy().into_owned();
+        let it = |s: &str| Item { src: p(s), dst: p("b"), name: String::new() };
+        let r = plan(&[it("a/one.txt"), it("a/two.txt"), it("a/dir"), it("a/thing"), it("a/gone")], true);
+        let names: Vec<_> = r.items.iter().map(|i| i.src.clone()).collect();
+        assert_eq!(names, [p("a/one.txt"), p("a/dir/new.txt")]);
+        assert_eq!(r.items[1].dst, p("b/dir"));
+        let c: Vec<_> = r.clashes.iter().map(|c| (c.name.as_str(), c.s1, c.s2, c.mixed)).collect();
+        assert_eq!((c[0], c[1]), (("two.txt", 2, 4, false), ("same.txt", 3, 1, false)));
+        assert!(c[2].3 && c.len() == 3);
+        assert_eq!((r.merged, r.bad), (vec![p("a/dir")], vec![p("a/gone")]));
+        // a folder into itself; a copy next to the original; a move onto itself
+        let own = Item { src: p("a"), dst: p("a/dir"), name: String::new() };
+        assert_eq!(plan(&[own], false).bad.len(), 1);
+        let here = Item { src: p("b/two.txt"), dst: p("b"), name: String::new() };
+        assert_eq!(plan(&[here.clone()], false).items.len(), 1);
+        let r = plan(&[here], true);
+        assert!(r.items.is_empty() && r.clashes.is_empty() && r.bad.is_empty());
+        // "ab" is not inside "a"
+        fs::create_dir_all(root.join("ab")).unwrap();
+        assert!(plan(&[Item { src: p("a"), dst: p("ab"), name: String::new() }], false).bad.is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }
