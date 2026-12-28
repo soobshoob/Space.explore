@@ -712,6 +712,15 @@ pub fn self_test(owner: isize) -> Vec<Check> {
     out
 }
 
+// ───── about ─────
+/// True when this copy is the one put in place by the installer (its folder is recorded under "Apps" in Windows).
+pub fn is_installed() -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let Some(dir) = me.parent() else { return false };
+    let recorded = reg_read(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SpaceExplore", Some("InstallLocation"));
+    recorded.is_some_and(|r| r.trim_end_matches('\\').eq_ignore_ascii_case(dir.to_string_lossy().trim_end_matches('\\')))
+}
+
 // ───── interface language ─────
 pub static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Picks the Ukrainian or the English text for messages that come from the core.

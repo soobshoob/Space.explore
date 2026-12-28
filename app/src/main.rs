@@ -353,6 +353,20 @@ fn set_lang(en: bool) {
 fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+#[derive(serde::Serialize)]
+struct About {
+    version: &'static str,
+    installed: bool,
+    path: String,
+}
+#[tauri::command]
+fn app_about() -> About {
+    About {
+        version: env!("CARGO_PKG_VERSION"),
+        installed: shell::is_installed(),
+        path: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
 
 fn main() {
     shell::replace_older();
@@ -389,7 +403,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
