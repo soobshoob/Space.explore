@@ -463,6 +463,32 @@ async fn file_icons(items: Vec<IconAsk>) -> R<Vec<(String, u32, u32, String)>> {
     })
     .await
 }
+#[derive(serde::Deserialize)]
+struct ThumbAsk {
+    key: String,
+    path: String,
+    px: i32,
+    mode: u8,
+}
+/// Thumbnails or large icons for the icon views: (key, PNG in base64). A file without one is left out.
+#[tauri::command]
+async fn file_thumbs(items: Vec<ThumbAsk>) -> R<Vec<(String, String)>> {
+    use base64::Engine;
+    blocking(move || {
+        // A thread of its own: thumbnail providers want COM set up in their way.
+        Ok(std::thread::spawn(move || {
+            shell::with_com(|| {
+                items
+                    .into_iter()
+                    .filter_map(|it| Some((it.key, base64::engine::general_purpose::STANDARD.encode(shell::thumb_png(&it.path, it.px, it.mode)?))))
+                    .collect()
+            })
+        })
+        .join()
+        .unwrap_or_default())
+    })
+    .await
+}
 #[tauri::command]
 fn desk_can_pin() -> bool {
     shell::desk_exe().is_some()
@@ -516,7 +542,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, file_thumbs, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

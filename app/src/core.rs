@@ -443,6 +443,35 @@ pub fn rebuild_index(roots: &[String]) {
     INDEX_BUILDING.store(false, Ordering::SeqCst);
 }
 
+// ───── pictures ─────
+/// Windows bitmaps come as BGRA with the color already multiplied by the transparency; PNG wants plain RGBA.
+/// A picture whose transparency is zero everywhere simply does not use it.
+pub fn bgra_to_rgba(px: &mut [u8]) {
+    let opaque = px.chunks_exact(4).all(|p| p[3] == 0);
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+        if opaque {
+            p[3] = 255;
+        } else if p[3] != 0 && p[3] != 255 {
+            let a = p[3] as u32;
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+}
+pub fn png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut wr = enc.write_header().ok()?;
+    wr.write_image_data(rgba).ok()?;
+    wr.finish().ok()?;
+    Some(out)
+}
+
 // ───── Recycle Bin ─────
 /// An item in the Recycle Bin. `p` is the folder it was deleted from, `rid` is the file that holds it now.
 #[derive(Serialize)]
@@ -642,5 +671,17 @@ mod tests {
         trash_forget(&[rid]);
         assert!(!bin.join("$IAB12.txt").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pictures() {
+        let mut px = vec![10, 20, 30, 0, 1, 2, 3, 0];
+        bgra_to_rgba(&mut px); // no transparency in use: opaque
+        assert_eq!(px, [30, 20, 10, 255, 3, 2, 1, 255]);
+        let mut px = vec![0, 64, 128, 128, 5, 6, 7, 255];
+        bgra_to_rgba(&mut px);
+        assert_eq!(px, [255, 128, 0, 128, 7, 6, 5, 255]);
+        let data = png(2, 1, &px).unwrap();
+        assert_eq!(&data[1..4], b"PNG");
     }
 }

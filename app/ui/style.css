@@ -243,3 +243,17 @@ body.nocolor #top .logo,body.nocolor.light #top .logo{color:var(--ink)}
 .si em{font-style:normal;font-size:12px;opacity:.5;flex:0 1 auto;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tabghost{position:fixed;left:0;top:0;z-index:60;pointer-events:none;height:26px;line-height:26px;padding:0 12px;border-radius:13px;background:var(--ink);color:var(--paper,#111);font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.92;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .tabmark{position:fixed;z-index:60;width:2px;border-radius:2px;background:var(--acc);pointer-events:none}
+/* the icon, tile and content views */
+.list.big,.list.v-small,.list.v-tiles{scrollbar-gutter:stable}
+.list.v-small .c-t,.list.v-small .c-s,.list.v-small .c-d{display:none}
+.list.big .r{padding:6px 5px 4px;white-space:normal;align-items:flex-start}
+.list.big .r .c-n{flex-direction:column;gap:5px;height:100%}
+.ib{display:grid;place-items:center;flex:none;overflow:hidden}
+.ib .th{max-width:100%;max-height:100%;min-width:0;min-height:0;display:block}.ib .ph{border-radius:4px}
+.list.big .r .c-n span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;text-align:center;overflow-wrap:anywhere;line-height:1.35;max-width:100%;flex:none}
+.tx{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.35}.tx small{font-size:12px;opacity:var(--dim);overflow:hidden;text-overflow:ellipsis;min-height:1em}
+.list.v-tiles .r .c-n,.list.v-content .r .c-n{gap:11px}
+.tx.rt{flex:none;width:130px;align-items:flex-end}.tx.rt .c-s,.tx.rt .c-d{width:auto}
+.list.v-content .r{border-bottom-color:var(--line);border-radius:0}.list.v-content .r:hover,.list.v-content .r.sel{border-radius:9px}
+.path .vw{display:flex;align-items:center;gap:3px;height:26px;border-radius:13px;padding:0 8px;margin-left:4px}
+.it.cur span:first-of-type{font-weight:600}

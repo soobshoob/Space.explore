@@ -931,6 +931,55 @@ pub fn icon_pixels(path: &str, by_type: bool) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
+/// Picture of a file for the icon views, as PNG: its thumbnail when Windows has one, otherwise its icon.
+/// `mode`: 0 = either, 1 = a real thumbnail only, 2 = the icon only (for files kept online: a thumbnail would download them).
+pub fn thumb_png(path: &str, size: i32, mode: u8) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS};
+    let size = size.clamp(16, 512);
+    let (w, h, mut px) = unsafe {
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        let flags = match mode {
+            1 => SIIGBF_THUMBNAILONLY,
+            2 => SIIGBF_ICONONLY,
+            _ => SIIGBF_RESIZETOFIT,
+        };
+        let bitmap = item.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
+        let mut bm = BITMAP::default();
+        let known = GetObjectW(bitmap.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut core::ffi::c_void)) != 0;
+        let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+        let mut buf = Vec::new();
+        if known && w > 0 && h > 0 && w <= 1024 && h <= 1024 {
+            let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            buf = vec![0u8; (w * h * 4) as usize];
+            let dc = GetDC(None);
+            if GetDIBits(dc, bitmap, 0, h as u32, Some(buf.as_mut_ptr() as *mut core::ffi::c_void), &mut head, DIB_RGB_COLORS) == 0 {
+                buf.clear();
+            }
+            ReleaseDC(None, dc);
+        }
+        let _ = DeleteObject(bitmap.into());
+        if buf.is_empty() {
+            return None;
+        }
+        (w as u32, h as u32, buf)
+    };
+    crate::core::bgra_to_rgba(&mut px);
+    crate::core::png(w, h, &px)
+}
+
+/// Runs `f` with COM ready on the current thread, as thumbnail providers require.
+pub fn with_com<T>(f: impl FnOnce() -> T) -> T {
+    unsafe {
+        let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let out = f();
+        if ready {
+            CoUninitialize();
+        }
+        out
+    }
+}
+
 // ───── pinning to the Start of the Space.desk shell ─────
 /// Path to Space.desk.exe, taken from the entry the shell writes at every start:
 /// HKCU\Software\Classes\exefile\shell\SpaceDesk.Pin\command = "C:\...\Space.desk.exe" --pin "%1".

@@ -76,6 +76,7 @@ const api = (() => {
     index_rebuild: () => null,
     shell_verb: a => { log.push(['shell_verb', a]); }, drag_out: a => { log.push(['drag_out', a]); },
     desk_can_pin: () => true, desk_pin: a => { log.push(['desk_pin', a]); },
+    file_thumbs: ({ items }) => items.filter(x => /\.(jpe?g|png)$/i.test(x.path)).map((x, i) => { const c = document.createElement('canvas'); c.width = x.px; c.height = Math.round(x.px * .66); const g = c.getContext('2d'), h = [...x.path].reduce((s, k) => s + k.charCodeAt(0), 0) % 360, l = g.createLinearGradient(0, 0, c.width, c.height); l.addColorStop(0, `hsl(${h} 60% 60%)`); l.addColorStop(1, `hsl(${h + 70} 55% 35%)`); g.fillStyle = l; g.fillRect(0, 0, c.width, c.height); log.push(['thumb', x.path]); return [x.key, c.toDataURL('image/png').split(',')[1]]; }),
     file_icons: () => [], update_check: () => ({ latest: '9.9.9', url: '', newer: true, installed: false }), update_install: () => null,
     app_about: () => ({ version: 'browser', installed: false, path: 'C:\\Apps\\SpaceExplore\\SpaceExplore.exe' }),
     fm_test: () => ['reg_dir', 'reg_drive', 'reg_wine', 'open_folder', 'explorer_path', 'reveal', 'explorer_select', 'new_window'].map((id, i) => ({ id, ok: i !== 6, detail: i < 3 ? 'spaceexplore → "C:\\Apps\\SpaceExplore.exe" "%1"' : '' })),
