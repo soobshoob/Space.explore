@@ -124,6 +124,30 @@ fn shell_menu(app: AppHandle, window: WebviewWindow, paths: Vec<String>, x: f64,
     })
     .map_err(e)
 }
+/// A File Explorer command by name on the given items: copy, cut, paste, link, rotate90, rotate270.
+#[tauri::command]
+fn shell_verb(app: AppHandle, window: WebviewWindow, paths: Vec<String>, verb: String) -> R<()> {
+    const ALLOWED: [&str; 6] = ["copy", "cut", "paste", "link", "rotate90", "rotate270"];
+    if !ALLOWED.contains(&verb.as_str()) {
+        return Err("unknown command".into());
+    }
+    let h = hwnd(&window);
+    app.run_on_main_thread(move || {
+        let _ = shell::invoke_verb(h, &paths, &verb);
+    })
+    .map_err(e)
+}
+/// Drags the files out of the window; called while the mouse button is held.
+#[tauri::command]
+fn drag_out(app: AppHandle, window: WebviewWindow, paths: Vec<String>) -> R<()> {
+    let h = hwnd(&window);
+    let done = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = shell::drag_out(h, &paths);
+        let _ = done.emit("drag-done", ());
+    })
+    .map_err(e)
+}
 
 // ───── Recycle Bin ─────
 #[tauri::command]
@@ -464,6 +488,11 @@ fn app_about() -> About {
 
 fn main() {
     shell::replace_older();
+    let args: Vec<String> = std::env::args().collect();
+    // Only one copy runs: a later launch passes its command line to it and ends here.
+    if !shell::claim_single(&args) {
+        return;
+    }
     shell::migrate_old_name();
     // The browser data folder of the builds made under the earlier name is no longer used.
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
@@ -480,24 +509,14 @@ fn main() {
     if load_state().contains("\"lang\":\"en\"") {
         shell::LANG_EN.store(true, Ordering::Relaxed);
     }
-    let args: Vec<String> = std::env::args().collect();
     let hidden = args.iter().any(|a| a == "--hidden");
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if shell::probe_hit(&argv) {
-                return;
-            }
-            show_main(app);
-            if let Some(p) = first_path(&argv) {
-                let _ = app.emit("open-path", p);
-            }
-        }))
         .manage(Watchers(Mutex::new([None, None])))
         .manage(Startup(Mutex::new(first_path(&args))))
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install, desk_can_pin, desk_pin
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -512,6 +531,18 @@ fn main() {
                 .build()?;
             shell::clear_backing(hwnd(&win));
             clear_later(app.handle().clone());
+            // Later launches (a folder opened from another program, Win+E) arrive here.
+            let later = app.handle().clone();
+            shell::serve_single(move |argv| {
+                if shell::probe_hit(&argv) {
+                    return;
+                }
+                let shown = later.clone();
+                let _ = later.run_on_main_thread(move || show_main(&shown));
+                if let Some(p) = first_path(&argv) {
+                    let _ = later.emit("open-path", p);
+                }
+            });
             if shell::fm_status().1 {
                 watch_win_e(app.handle(), true);
             }

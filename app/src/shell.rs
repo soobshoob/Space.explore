@@ -387,6 +387,138 @@ pub fn set_accent(owner: isize, state: u32, rgba: (u8, u8, u8, u8)) -> bool {
     }
 }
 
+// ───── one running copy ─────
+// A second launch hands its command line to the copy already running and exits. The two talk through
+// a named pipe, so there is no hidden helper window for other programs to trip over.
+const PIPE: &str = r"\\.\pipe\SpaceExplore.open";
+
+/// True when this is the only running copy. Otherwise the command line goes to the running one and this returns false.
+pub fn claim_single(args: &[String]) -> bool {
+    use std::io::Write;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    unsafe {
+        // The handle is kept until the process ends: that is what marks this copy as the running one.
+        let mutex = CreateMutexW(None, true, w!("Local\\SpaceExplore.single"));
+        if mutex.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        let _ = AllowSetForegroundWindow(ASFW_ANY); // the running copy may bring its window to the front
+    }
+    for _ in 0..30 {
+        if let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(PIPE) {
+            let _ = pipe.write_all(args.join("\n").as_bytes());
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+/// Listens for the command lines of later launches. `on_args` gets them as the launch had them, program name first.
+pub fn serve_single(on_args: impl Fn(Vec<String>) + Send + 'static) {
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED};
+    use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
+    use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT};
+    std::thread::spawn(move || unsafe {
+        loop {
+            let pipe = CreateNamedPipeW(&HSTRING::from(PIPE), PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 0, 65536, 0, None);
+            if pipe.is_invalid() {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                continue;
+            }
+            if ConnectNamedPipe(pipe, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let mut got = 0u32;
+                    if ReadFile(pipe, Some(&mut buf), Some(&mut got), None).is_err() || got == 0 || data.len() > 1 << 20 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..got as usize]);
+                }
+                on_args(String::from_utf8_lossy(&data).split('\n').map(str::to_string).collect());
+            }
+            let _ = DisconnectNamedPipe(pipe);
+            let _ = CloseHandle(pipe);
+        }
+    });
+}
+
+// ───── what File Explorer does with files: clipboard, shortcut, rotate; dragging out ─────
+/// Runs a File Explorer command on the items by its name: "copy", "cut", "paste" (on a folder), "link",
+/// "rotate90", "rotate270". The same code path as the Windows menu, so the clipboard is shared with every other program.
+pub fn invoke_verb(owner: isize, paths: &[String], verb: &str) -> R<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+        for p in paths {
+            let mut pidl = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null() {
+                pidls.push(pidl);
+            }
+        }
+        let result = (|| -> windows::core::Result<()> {
+            let Some(first) = pidls.first() else { return Ok(()) };
+            let folder: IShellFolder = SHBindToParent(*first, None)?;
+            let children: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| ILFindLastID(*p) as *const ITEMIDLIST).collect();
+            let cm: IContextMenu = folder.GetUIObjectOf(hw(owner), &children, None)?;
+            let menu = CreatePopupMenu()?;
+            cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL).ok()?;
+            let name = std::ffi::CString::new(verb).unwrap_or_default();
+            let info = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                hwnd: hw(owner),
+                lpVerb: PCSTR(name.as_ptr() as *const u8),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            let done = cm.InvokeCommand(&info);
+            let _ = DestroyMenu(menu);
+            done
+        })();
+        for p in pidls {
+            ILFree(Some(p as *const ITEMIDLIST));
+        }
+        result.map_err(|x| x.message())
+    }
+}
+
+/// Starts dragging the files out of the window, as File Explorer does: they can be dropped into any program.
+/// Runs until the mouse button is released. Must be called on the window's thread while the button is held.
+pub fn drag_out(owner: isize, paths: &[String]) -> R<()> {
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+        for p in paths {
+            let mut pidl = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null() {
+                pidls.push(pidl);
+            }
+        }
+        let result = (|| -> windows::core::Result<()> {
+            if pidls.is_empty() {
+                return Ok(());
+            }
+            let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+            let items: IShellItemArray = SHCreateShellItemArrayFromIDLists(&list)?;
+            let data: IDataObject = items.BindToHandler(None, &BHID_DataObject)?;
+            SHDoDragDrop(Some(hw(owner)), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK).map(|_| ())
+        })();
+        for p in pidls {
+            ILFree(Some(p as *const ITEMIDLIST));
+        }
+        result.map_err(|x| x.message())
+    }
+}
+
 // ───── replacing an older copy ─────
 const EXE: &str = "SpaceExplore.exe";
 /// Process names of this app: the current one and the one it had before it was renamed.

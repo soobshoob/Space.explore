@@ -74,6 +74,7 @@ const api = (() => {
     startup_path: () => null, set_close_to_tray: () => null, get_autostart: () => false, set_autostart: () => null,
     index_search: ({ query, root, limit }) => { const ws = query.toLowerCase().split(/\s+/).filter(Boolean), wild = /[*?]/.test(query), re = wild ? maskRe(query) : null, res = []; for (const k of Object.keys(FS)) { if (root && !root.toUpperCase().startsWith(k)) continue; (function w(p, n) { for (const c of n.c) { const low = c.n.toLowerCase(); if ((!root || (p + '\\').toLowerCase().startsWith(root.toLowerCase().replace(/\\$/, '') + '\\')) && (wild ? re.test(c.n) : ws.every(x => low.includes(x)))) res.push({ p, ...out(c) }); if (c.d) w(p.endsWith('\\') ? p + c.n : p + '\\' + c.n, c); } })(k + '\\', FS[k].root); } return { items: res.slice(0, limit), ready: true, building: false, count: 9000 }; },
     index_rebuild: () => null,
+    shell_verb: a => { log.push(['shell_verb', a]); }, drag_out: a => { log.push(['drag_out', a]); },
     desk_can_pin: () => true, desk_pin: a => { log.push(['desk_pin', a]); },
     file_icons: () => [], update_check: () => ({ latest: '9.9.9', url: '', newer: true, installed: false }), update_install: () => null,
     app_about: () => ({ version: 'browser', installed: false, path: 'C:\\Apps\\SpaceExplore\\SpaceExplore.exe' }),

@@ -238,3 +238,5 @@ body.light .palette{--soft:rgba(23,24,26,.62)}
 .palette svg{stroke-width:1.2}
 body.nocolor #top .logo,body.nocolor.light #top .logo{color:var(--ink)}
 .si em{font-style:normal;font-size:12px;opacity:.5;flex:0 1 auto;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tabghost{position:fixed;left:0;top:0;z-index:60;pointer-events:none;height:26px;line-height:26px;padding:0 12px;border-radius:13px;background:var(--ink);color:var(--paper,#111);font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.92;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.tabmark{position:fixed;z-index:60;width:2px;border-radius:2px;background:var(--acc);pointer-events:none}
