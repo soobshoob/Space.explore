@@ -25,7 +25,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item app/target/release/SpaceExplore.exe dist/
           if (Test-Path app/target/release/WebView2Loader.dll) { Copy-Item app/target/release/WebView2Loader.dll dist/ }
-          Copy-Item LICENSE.md dist/LICENSE.txt; Copy-Item NOTICE.md dist/NOTICE.txt
+          Copy-Item LICENSE.md, LICENSE.uk.md, THIRD-PARTY-LICENSES.txt dist/
           choco install nsis -y --no-progress
           $mk = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (-not (Test-Path $mk)) { $mk = (Get-Command makensis).Source }

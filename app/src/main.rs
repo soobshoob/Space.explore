@@ -411,19 +411,42 @@ async fn fm_test(window: WebviewWindow) -> R<Vec<shell::Check>> {
     let h = hwnd(&window);
     blocking(move || Ok(shell::self_test(h))).await
 }
-/// Drawn for its small size: a large picture scaled down by Windows gets ragged edges.
-fn tray_icon(mono: bool) -> tauri::Result<tauri::image::Image<'static>> {
-    tauri::image::Image::from_bytes(if mono { include_bytes!("../icons/tray-mono.png") } else { include_bytes!("../icons/tray.png") })
+/// Black and white follows the taskbar: white on a dark one, black on a light one.
+fn icon_bytes(mono: bool, small: bool) -> &'static [u8] {
+    match (mono, shell::taskbar_is_light(), small) {
+        (false, _, false) => include_bytes!("../icons/icon.png"),
+        (false, _, true) => include_bytes!("../icons/tray.png"),
+        (true, false, false) => include_bytes!("../icons/icon-white.png"),
+        (true, false, true) => include_bytes!("../icons/tray-white.png"),
+        (true, true, false) => include_bytes!("../icons/icon-black.png"),
+        (true, true, true) => include_bytes!("../icons/tray-black.png"),
+    }
 }
-/// Window and tray icon. The file's own icon in File Explorer does not change.
+/// The tray icon is drawn for its small size: a large picture scaled down by Windows gets ragged edges.
+fn tray_icon(mono: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    tauri::image::Image::from_bytes(icon_bytes(mono, true))
+}
+/// Icon of the window, the tray and the app's own shortcuts (desktop, Start, taskbar). The file itself keeps its colour icon.
 #[tauri::command]
-fn set_icon(app: AppHandle, window: WebviewWindow, mono: bool) -> R<()> {
-    let bytes: &[u8] = if mono { include_bytes!("../icons/icon-mono.png") } else { include_bytes!("../icons/icon.png") };
-    let img = tauri::image::Image::from_bytes(bytes).map_err(e)?;
+async fn set_icon(app: AppHandle, window: WebviewWindow, mono: bool) -> R<()> {
+    let img = tauri::image::Image::from_bytes(icon_bytes(mono, false)).map_err(e)?;
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_icon(Some(tray_icon(mono).map_err(e)?));
     }
-    window.set_icon(img).map_err(e)
+    window.set_icon(img).map_err(e)?;
+    blocking(move || {
+        let ico = if mono {
+            let light = shell::taskbar_is_light();
+            let bytes: &[u8] = if light { include_bytes!("../icons/space-explore-black.ico") } else { include_bytes!("../icons/space-explore-white.ico") };
+            let file = state_file().with_file_name(if light { "icon-black.ico" } else { "icon-white.ico" });
+            std::fs::write(&file, bytes).map_err(e)?;
+            Some(file)
+        } else {
+            None
+        };
+        shell::shortcut_icons(ico.as_deref())
+    })
+    .await
 }
 #[tauri::command]
 fn set_lang(en: bool) {

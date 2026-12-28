@@ -2,7 +2,8 @@
 Needs: pip install cairocffi pillow. Run: python make.py
 
 The mark: four corner brackets, the frame of a window, and inside them the sign of the program.
-Every icon starts from the same blue at the top left and ends in the program's own colour at the bottom right."""
+Every icon starts from the same blue at the top left and ends in the program's own colour at the bottom right.
+Each also comes in black and white: `-white` for dark backgrounds, `-black` for light ones, and a `-mono.svg` that takes the text colour."""
 import io, math, os, struct
 import cairocffi as cairo
 from PIL import Image
@@ -127,7 +128,10 @@ def ico(path, frames):
     open(path, 'wb').write(struct.pack('<HHH', 0, 1, len(frames)) + b''.join(out) + b''.join(blobs))
 
 
-def svg(name):
+WHITE, BLACK = '#F2F4F7', '#17181A'
+
+
+def svg(name, mono=False):
     stops, sign = FAMILY[name]; n = 512; f = lambda v: f'{v:g}'
     if name == 'space-tools':
         w = 1.7; k = n * .95 / (20 + w); st = f'translate(256 256) scale({k:.4f}) translate(-12 -12)'
@@ -141,6 +145,7 @@ def svg(name):
                     f'A{f(h)} {f(h)} 0 0 {w1} {X(e)} {Y(m + s)}H{X(m + r)}A{f(i)} {f(i)} 0 0 {w0} {X(m + s)} {Y(m + r)}Z')
         body = f'<path fill="url(#s)" d="{"".join(one(q) for q in range(4))}"/>'
         if sign: x, y, a, b = pill(name, n); body += f'<rect x="{x}" y="{y}" width="{a}" height="{b}" rx="{min(a, b) / 2:g}" fill="{sign}"/>'
+    if mono: return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}">{body.replace("url(#s)", "currentColor").replace(str(sign), "currentColor")}</svg>\n'
     g = ''.join(f'<stop offset="{o}" stop-color="{h}"/>' for o, h in zip((0, .45, 1), stops))
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}"><defs><linearGradient id="s" gradientUnits="userSpaceOnUse" {grad}>{g}</linearGradient></defs>{body}</svg>\n'
 
@@ -150,3 +155,6 @@ if __name__ == '__main__':
         frames = [paint(name, n) for n in SIZES]
         ico(f'{HERE}/{name}.ico', frames); paint(name, 512).save(f'{HERE}/{name}.png')
         open(f'{HERE}/{name}.svg', 'w', newline='\n').write(svg(name))
+        for tone, ink in (('white', WHITE), ('black', BLACK)):
+            ico(f'{HERE}/{name}-{tone}.ico', [paint(name, n, ink) for n in SIZES]); paint(name, 512, ink).save(f'{HERE}/{name}-{tone}.png')
+        open(f'{HERE}/{name}-mono.svg', 'w', newline='\n').write(svg(name, True))

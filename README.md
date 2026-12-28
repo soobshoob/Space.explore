@@ -10,7 +10,6 @@
   <a href="https://github.com/soobshoob/space.explore/releases/latest"><b>Завантажити · Download</b></a>
   &nbsp;·&nbsp; <a href="#українською">Українською</a>
   &nbsp;·&nbsp; <a href="#english">English</a>
-  &nbsp;·&nbsp; <a href="MANIFESTO.md">Маніфест · Manifesto</a>
 </p>
 
 ![Space.explore](docs/screenshot.png)
@@ -23,17 +22,33 @@
 
 Логіка й клавіші Total Commander, вигляд родини Space (разом зі [Space.desk](https://github.com/soobshoob/Space.desk), [Space.pdf](https://github.com/soobshoob/Space.pdf) і [Space.tools](https://github.com/soobshoob/Backpack)). Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Провідник не замінює, якщо ви самі цього не ввімкнете.
 
-Це **персоналізована програма**: її написав ШІ за словами однієї людини. Беріть, змінюйте й роздавайте як завгодно, лише не з комерційною метою. Чому так — у [маніфесті](MANIFESTO.md).
+Це персональна програма: її розробку виконував ШІ. Користуватися й переробляти можна безкоштовно, продавати не можна. Навіщо так — у [ліцензії](LICENSE.uk.md). Код відкритий для перегляду й змін (source available).
 
-**Стан:** версія 0.5.0, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
+**Стан:** версія 0.5.1, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
 
 ### Встановлення
 
-1. Завантажте `SpaceExplore-…-setup.exe` зі сторінки [Releases](https://github.com/soobshoob/space.explore/releases/latest).
-2. Запустіть. Права адміністратора не потрібні: програма ставиться у вашу теку користувача.
-3. Windows може попередити про невідомого видавця, бо файл не підписаний.
+Безкоштовно, без реєстрації й прав адміністратора. Потрібен Windows 10 або 11 (64-біт) і WebView2 Runtime; у Windows 11 він є одразу.
 
-Потрібен Windows 10 або 11 (64-біт) і WebView2 Runtime; у Windows 11 він є одразу. Видалення — через «Програми» Windows: воно також повертає Провіднику папки та Win E, якщо ви їх перемикали.
+1. Відкрийте сторінку [Releases](https://github.com/soobshoob/space.explore/releases/latest) і в розділі **Assets** завантажте `SpaceExplore-<версія>-setup.exe`.
+2. Запустіть файл. Він не підписаний, тому Windows може показати попередження про невідомого видавця: «Докладніше» → «Усе одно виконати».
+3. Виберіть мову й теку (типова: `%LocalAppData%\Programs\SpaceExplore`), за бажання додайте ярлик на робочий стіл.
+
+**Без встановлення:** завантажте `SpaceExplore-<версія>-portable.zip`, розпакуйте в окрему теку й запустіть `SpaceExplore.exe`.
+
+**Оновлення:** запустіть встановлювач новішої версії поверх старої або скористайтеся «Параметри» → «Про програму» → «Перевірити». Налаштування зберігаються.
+
+**Видалення:** «Програми» Windows. Воно також повертає Провіднику папки та Win E, якщо ви їх перемикали.
+
+### Налаштування
+
+Параметри відкриває Ctrl , (кома). З чого почати:
+
+- **Вигляд:** мова, тема, прозорість скла, одна чи дві панелі, кольоровий або чорно-білий значок.
+- **Файли:** приховані файли, розміри папок, чи памʼятає кожна папка свій вигляд.
+- **Система:** запуск разом з Windows, відкривання папок і Win E у Space.explore. Кнопка «Перевірити…» показує, чи все спрацювало.
+
+Усі клавіші показує F1. Параметри лежать у `%LocalAppData%\SpaceExplore\state.json`.
 
 ### Що вміє
 
@@ -71,7 +86,9 @@ F1 показує всі клавіші.
 
 ### Ліцензія
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): вільно для будь-якого некомерційного користування, з правом змінювати й поширювати. Комерційне використання заборонене. Чужі складники — у [NOTICE.md](NOTICE.md).
+Умови — у [LICENSE.uk.md](LICENSE.uk.md); головною є [англійська версія](LICENSE.md). Коротко: користуватися, змінювати й поширювати можна безкоштовно, зокрема на роботі. Не можна продавати програму, брати гроші за її встановлення, змінювати назву чи видавати її за свою.
+
+Чужі складники (шрифт Onest, бібліотеки Rust, WebView2) мають власні ліцензії: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
 ---
 
@@ -79,17 +96,33 @@ F1 показує всі клавіші.
 
 The logic and keys of Total Commander, the look of the Space family (next to [Space.desk](https://github.com/soobshoob/Space.desk), [Space.pdf](https://github.com/soobshoob/Space.pdf) and [Space.tools](https://github.com/soobshoob/Backpack)). Rust core, Tauri 2 window, no UI framework. It does not replace File Explorer unless you turn that on yourself.
 
-This is a **personal program**: an AI wrote it from one person's words. Take it, change it and pass it on however you like, just not commercially. Why — in the [manifesto](MANIFESTO.md).
+This is a personal program: AI did the development. Using and reshaping it is free of charge, selling it is not allowed. The reasons are in the [license](LICENSE.md). The project is source available.
 
-**Status:** version 0.5.0, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
+**Status:** version 0.5.1, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
 
 ### Install
 
-1. Download `SpaceExplore-…-setup.exe` from [Releases](https://github.com/soobshoob/space.explore/releases/latest).
-2. Run it. No administrator rights are needed: the app installs into your user folder.
-3. Windows may warn about an unknown publisher, because the file is not signed.
+Free of charge, no registration, no administrator rights. You need Windows 10 or 11 (64-bit) and the WebView2 Runtime; Windows 11 has it built in.
 
-Needs Windows 10 or 11 (64-bit) and the WebView2 Runtime; Windows 11 has it built in. Uninstall through Windows "Apps": it also gives folders and Win E back to File Explorer if you had switched them.
+1. Open [Releases](https://github.com/soobshoob/space.explore/releases/latest) and download `SpaceExplore-<version>-setup.exe` under **Assets**.
+2. Run it. The file is not signed, so Windows may warn about an unknown publisher: "More info" → "Run anyway".
+3. Choose the language and the folder (`%LocalAppData%\Programs\SpaceExplore` by default) and, if you like, a desktop shortcut.
+
+**Without installing:** download `SpaceExplore-<version>-portable.zip`, unpack it into a folder of its own and run `SpaceExplore.exe`.
+
+**Update:** run the installer of a newer version over the old one, or use Settings → About → Check. Your settings are kept.
+
+**Uninstall:** Windows "Apps". It also gives folders and Win E back to File Explorer if you had switched them.
+
+### Set up
+
+Ctrl , (comma) opens the settings. Where to start:
+
+- **View:** language, theme, glass transparency, one or two panels, a colour or black-and-white icon.
+- **Files:** hidden files, folder sizes, whether each folder keeps its own view.
+- **System:** start with Windows, opening folders and Win E in Space.explore. The "Test…" button shows whether it worked.
+
+F1 lists all keys. Settings are kept in `%LocalAppData%\SpaceExplore\state.json`.
 
 ### What it does
 
@@ -120,4 +153,6 @@ The interface opens in a browser without building: `app/ui/index.html` runs on a
 
 ### License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): free for any noncommercial use, including changing and sharing it. Commercial use is not allowed. Parts by other authors are listed in [NOTICE.md](NOTICE.md).
+The terms are in [LICENSE.md](LICENSE.md); there is also a [Ukrainian version](LICENSE.uk.md). In short: using, changing and sharing the program is free of charge, at work too. You may not sell it, charge for installing it, change its name or present it as your own.
+
+Third-party parts (the Onest typeface, Rust libraries, WebView2) keep their own licenses: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

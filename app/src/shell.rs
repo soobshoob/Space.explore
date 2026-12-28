@@ -1252,3 +1252,70 @@ pub static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub fn tr(uk: &'static str, en: &'static str) -> &'static str {
     if LANG_EN.load(std::sync::atomic::Ordering::Relaxed) { en } else { uk }
 }
+
+/// Settings → Personalization → Colors: the taskbar is light.
+pub fn taskbar_is_light() -> bool {
+    let (mut v, mut size) = (0u32, 4u32);
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            windows::Win32::System::Registry::RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut core::ffi::c_void),
+            Some(&mut size),
+        )
+        .is_ok()
+            && v == 1
+    }
+}
+
+/// Gives the app's own shortcuts this icon, or their usual one (None). Only existing shortcuts that start this very file are
+/// touched, and only when their icon differs.
+pub fn shortcut_icons(ico: Option<&Path>) -> R<()> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    if let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        files.push(roaming.join(r"Microsoft\Windows\Start Menu\Programs\Space.explore.lnk"));
+        files.push(roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Space.explore.lnk"));
+    }
+    if let Some(desk) = known_folders().into_iter().find(|p| p.icon == "desk") {
+        files.push(Path::new(&desk.path).join("Space.explore.lnk"));
+    }
+    let want = ico.unwrap_or(&exe).to_string_lossy().to_string();
+    unsafe {
+        let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let mut changed = false;
+        for f in files.iter().filter(|f| f.is_file()) {
+            let done: windows::core::Result<bool> = (|| {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL)?;
+                let file: windows::Win32::System::Com::IPersistFile = link.cast()?;
+                file.Load(&HSTRING::from(f.as_os_str()), windows::Win32::System::Com::STGM_READWRITE)?;
+                let mut buf = [0u16; 1024];
+                link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
+                let text = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]);
+                if !text(&buf).eq_ignore_ascii_case(&exe.to_string_lossy()) {
+                    return Ok(false);
+                }
+                let (mut icon, mut index) = ([0u16; 1024], 0i32);
+                link.GetIconLocation(&mut icon, &mut index)?;
+                let now = text(&icon);
+                if now.eq_ignore_ascii_case(&want) || (ico.is_none() && now.is_empty()) {
+                    return Ok(false);
+                }
+                link.SetIconLocation(&HSTRING::from(want.as_str()), 0)?;
+                file.Save(&HSTRING::from(f.as_os_str()), true)?;
+                Ok(true)
+            })();
+            changed |= done.unwrap_or(false);
+        }
+        if changed {
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+        if ready {
+            CoUninitialize();
+        }
+    }
+    Ok(())
+}
