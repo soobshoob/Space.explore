@@ -129,7 +129,8 @@ fn shell_menu(app: AppHandle, window: WebviewWindow, paths: Vec<String>, x: f64,
 #[tauri::command]
 async fn trash_list() -> R<Vec<core::Trashed>> {
     blocking(|| {
-        let roots: Vec<String> = shell::drives().into_iter().filter(|d| d.kind == 2 || d.kind == 3).map(|d| format!("{}\\", d.letter)).collect();
+        // Only drives that answer: an empty card reader has no size and would only cost a timeout.
+        let roots: Vec<String> = shell::drives().into_iter().filter(|d| (d.kind == 2 || d.kind == 3) && d.total > 0).map(|d| format!("{}\\", d.letter)).collect();
         Ok(core::trash_list(&roots))
     })
     .await

@@ -12,6 +12,21 @@ fn cancelled(gen: u64) -> bool {
     gen < CANCEL_BELOW.load(Ordering::Relaxed)
 }
 
+/// While something the user is waiting for reads the disk, the background name index stands aside.
+pub static FOREGROUND: AtomicUsize = AtomicUsize::new(0);
+pub struct Urgent;
+impl Urgent {
+    pub fn new() -> Urgent {
+        FOREGROUND.fetch_add(1, Ordering::SeqCst);
+        Urgent
+    }
+}
+impl Drop for Urgent {
+    fn drop(&mut self) {
+        FOREGROUND.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub const ATTR_HIDDEN: u32 = 0x2;
 pub const ATTR_DIR: u32 = 0x10;
 pub const ATTR_REPARSE: u32 = 0x400;
@@ -39,6 +54,7 @@ fn meta(md: &fs::Metadata) -> (u32, u64, i64) {
 }
 
 pub fn list_dir(path: &str) -> Result<Vec<Entry>, String> {
+    let _urgent = Urgent::new();
     let rd = fs::read_dir(path).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(256);
     for ent in rd.flatten() {
@@ -304,6 +320,9 @@ impl Index {
                     sc.spawn(|| {
                         let mut out = Vec::new();
                         loop {
+                            while FOREGROUND.load(Ordering::Relaxed) > 0 {
+                                std::thread::sleep(std::time::Duration::from_millis(15));
+                            }
                             let next = {
                                 let mut q = queue.lock().unwrap();
                                 let p = q.pop();
@@ -460,38 +479,75 @@ pub fn parse_trash_info(b: &[u8]) -> Option<(String, u64, i64)> {
 }
 
 /// Everything in the Recycle Bin of the given drives ("C:\\", "D:\\"). Only this user's part is readable.
+/// Drives are read side by side, and so are the records: a bin with tens of thousands of items
+/// or a drive that is slow to wake up must not hold the list back for long.
 pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
-    let mut out = Vec::new();
-    for root in roots {
-        let Ok(users) = fs::read_dir(Path::new(root).join("$Recycle.Bin")) else { continue };
-        for user in users.flatten() {
-            let Ok(items) = fs::read_dir(user.path()) else { continue };
-            for item in items.flatten() {
-                let name = item.file_name().to_string_lossy().into_owned();
-                if !name.starts_with("$I") {
-                    continue;
-                }
-                let data = item.path().with_file_name(format!("$R{}", &name[2..]));
-                let Ok(md) = fs::symlink_metadata(&data) else { continue };
-                let Some((orig, size, deleted)) = fs::read(item.path()).ok().and_then(|b| parse_trash_info(&b)) else { continue };
-                let cut = orig.rfind('\\').unwrap_or(0);
-                let mut from = orig[..cut].to_string();
-                if from.len() == 2 {
-                    from.push('\\');
-                }
-                out.push(Trashed {
-                    n: orig[cut..].trim_start_matches('\\').to_string(),
-                    p: from,
-                    d: md.is_dir(),
-                    s: size,
-                    m: deleted,
-                    a: 0,
-                    rid: data.to_string_lossy().into_owned(),
-                });
-            }
-        }
-    }
-    out
+    let _urgent = Urgent::new();
+    // 1. Which records have their item: taken from the folder listing alone, no extra disk access per file.
+    let jobs: Vec<(PathBuf, PathBuf, bool)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = roots
+            .iter()
+            .map(|root| {
+                sc.spawn(move || {
+                    let mut jobs = Vec::new();
+                    let Ok(users) = fs::read_dir(Path::new(root).join("$Recycle.Bin")) else { return jobs };
+                    for user in users.flatten() {
+                        let dir = user.path();
+                        let Ok(items) = fs::read_dir(&dir) else { continue };
+                        let mut data = std::collections::HashMap::new();
+                        let mut records = Vec::new();
+                        for item in items.flatten() {
+                            let name = item.file_name().to_string_lossy().into_owned();
+                            if let Some(rest) = name.strip_prefix("$R") {
+                                data.insert(rest.to_string(), item.file_type().map(|t| t.is_dir()).unwrap_or(false));
+                            } else if name.starts_with("$I") {
+                                records.push(name);
+                            }
+                        }
+                        for name in records {
+                            if let Some(&is_dir) = data.get(&name[2..]) {
+                                jobs.push((dir.join(&name), dir.join(format!("$R{}", &name[2..])), is_dir));
+                            }
+                        }
+                    }
+                    jobs
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    // 2. The records themselves, on several threads.
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+    let chunk = jobs.len().div_ceil(threads).max(1);
+    std::thread::scope(|sc| {
+        let handles: Vec<_> = jobs
+            .chunks(chunk)
+            .map(|part| {
+                sc.spawn(move || {
+                    let mut out = Vec::with_capacity(part.len());
+                    for (record, data, is_dir) in part {
+                        let Some((orig, size, deleted)) = fs::read(record).ok().and_then(|b| parse_trash_info(&b)) else { continue };
+                        let cut = orig.rfind('\\').unwrap_or(0);
+                        let mut from = orig[..cut].to_string();
+                        if from.len() == 2 {
+                            from.push('\\');
+                        }
+                        out.push(Trashed {
+                            n: orig[cut..].trim_start_matches('\\').to_string(),
+                            p: from,
+                            d: *is_dir,
+                            s: size,
+                            m: deleted,
+                            a: 0,
+                            rid: data.to_string_lossy().into_owned(),
+                        });
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
 }
 
 /// After a restore or a delete: removes the `$I` records whose items are gone from the bin.
