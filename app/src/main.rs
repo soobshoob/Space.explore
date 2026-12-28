@@ -439,6 +439,14 @@ async fn file_icons(items: Vec<IconAsk>) -> R<Vec<(String, u32, u32, String)>> {
     })
     .await
 }
+#[tauri::command]
+fn desk_can_pin() -> bool {
+    shell::desk_exe().is_some()
+}
+#[tauri::command]
+fn desk_pin(paths: Vec<String>) -> R<()> {
+    shell::desk_pin(&paths)
+}
 #[derive(serde::Serialize)]
 struct About {
     version: &'static str,
@@ -489,7 +497,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, fm_test, app_about, file_icons, update_check, update_install, desk_can_pin, desk_pin
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

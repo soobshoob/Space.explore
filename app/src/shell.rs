@@ -288,6 +288,23 @@ pub fn context_menu(owner: isize, paths: &[String], x: i32, y: i32, extended: bo
             let menu = CreatePopupMenu()?;
             let flags = CMF_NORMAL | CMF_EXPLORE | if extended { CMF_EXTENDEDVERBS } else { 0 };
             cm.QueryContextMenu(menu, 0, 1, 0x7FFF, flags).ok()?;
+            // Windows' own "Pin to Start" only works inside File Explorer's process: from here it silently does nothing.
+            {
+                use windows::Win32::UI::WindowsAndMessaging::{DeleteMenu, GetMenuItemCount, GetMenuItemID, MF_BYPOSITION};
+                let mut i = GetMenuItemCount(Some(menu)) - 1;
+                while i >= 0 {
+                    let id = GetMenuItemID(menu, i);
+                    if (1..=0x7FFF).contains(&id) {
+                        let mut verb = [0u16; 64];
+                        let named = cm.GetCommandString((id - 1) as usize, 4 /* GCS_VERBW */, None, windows::core::PSTR(verb.as_mut_ptr() as *mut u8), verb.len() as u32).is_ok();
+                        let len = verb.iter().position(|&c| c == 0).unwrap_or(0);
+                        if named && String::from_utf16_lossy(&verb[..len]).eq_ignore_ascii_case("pintostartscreen") {
+                            let _ = DeleteMenu(menu, i as u32, MF_BYPOSITION);
+                        }
+                    }
+                    i -= 1;
+                }
+            }
             MENU2.with(|m| *m.borrow_mut() = cm.cast().ok());
             MENU3.with(|m| *m.borrow_mut() = cm.cast().ok());
             let _ = SetWindowSubclass(hw(owner), Some(menu_proc), 0x6C43, 0);
@@ -780,6 +797,27 @@ pub fn icon_pixels(path: &str, by_type: bool) -> Option<(u32, u32, Vec<u8>)> {
         }
         Some((w as u32, h as u32, px))
     }
+}
+
+// ───── pinning to the Start of the Space.desk shell ─────
+/// Path to Space.desk.exe, taken from the entry the shell writes at every start:
+/// HKCU\Software\Classes\exefile\shell\SpaceDesk.Pin\command = "C:\...\Space.desk.exe" --pin "%1".
+/// None when the shell is not installed or its version cannot pin yet.
+pub fn desk_exe() -> Option<PathBuf> {
+    let cmd = reg_read(HKEY_CURRENT_USER, "Software\\Classes\\exefile\\shell\\SpaceDesk.Pin\\command", None)?;
+    let rest = cmd.trim_start().strip_prefix('"')?;
+    let exe = PathBuf::from(&rest[..rest.find('"')?]);
+    exe.is_file().then_some(exe)
+}
+
+/// Asks Space.desk to pin each program or shortcut. The shell shows its own confirmation,
+/// so only a failure to start it is reported; nothing is waited for.
+pub fn desk_pin(paths: &[String]) -> R<()> {
+    let exe = desk_exe().ok_or_else(|| tr("Space.desk не знайдено", "Space.desk was not found").to_string())?;
+    for p in paths {
+        std::process::Command::new(&exe).arg("--pin").arg(p).spawn().map_err(e)?;
+    }
+    Ok(())
 }
 
 // ───── about ─────

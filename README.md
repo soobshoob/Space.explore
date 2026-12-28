@@ -22,7 +22,7 @@
 
 Логіка й клавіші Total Commander, вигляд родини Space (разом зі Space.pdf і Space.desk). Ядро на Rust, вікно на Tauri 2, інтерфейс без фреймворків. Провідник не замінює, якщо ви самі цього не ввімкнете.
 
-**Стан:** версія 0.3.13, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
+**Стан:** версія 0.3.14, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
 
 ### Встановлення
 
@@ -72,7 +72,7 @@ F1 показує всі клавіші.
 
 The logic and keys of Total Commander, the look of the Space family (next to Space.pdf and Space.desk). Rust core, Tauri 2 window, no UI framework. It does not replace File Explorer unless you turn that on yourself.
 
-**Status:** version 0.3.13, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
+**Status:** version 0.3.14, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
 
 ### Install
 

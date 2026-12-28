@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "space-explore"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "base64 0.22.1",
  "notify",
