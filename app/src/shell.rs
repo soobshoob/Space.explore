@@ -683,7 +683,8 @@ pub fn fm_status() -> (bool, bool) {
 // The registry entry alone is not always enough: another program may take the key first.
 // While the app runs (also in the tray), it watches for Win+E itself and opens its window.
 static HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WIN: std::sync::Mutex<crate::core::WinChord> = std::sync::Mutex::new(crate::core::WinChord::new());
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static E_SWALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ON_WIN_E: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
@@ -696,11 +697,14 @@ unsafe extern "system" fn key_hook(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        let held = |vk: i32| GetAsyncKeyState(vk) < 0;
+        let now = STARTED.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+        let is_win = matches!(key.vkCode, 0x5B | 0x5C); // left and right Win
+        // The lock is released before anything below, which can bring this hook up again.
+        let with_win = WIN.lock().map(|mut w| w.key(is_win, down, now, held(0x5B) || held(0x5C))).unwrap_or(false);
         match key.vkCode {
-            0x5B | 0x5C => WIN_DOWN.store(down, Relaxed), // left and right Win
             0x45 => {
-                let held = |vk: i32| GetAsyncKeyState(vk) < 0;
-                if down && WIN_DOWN.load(Relaxed) && !held(0x11) && !held(0x12) && !held(0x10) {
+                if down && with_win && !held(0x11) && !held(0x12) && !held(0x10) {
                     if !E_SWALLOWED.swap(true, Relaxed) {
                         // An empty key press, so that releasing Win does not open the Start menu.
                         keybd_event(0xFF, 0, KEYBD_EVENT_FLAGS(0), 0);
@@ -747,7 +751,6 @@ pub fn watch_win_e(on: bool, open: impl Fn() + Send + Sync + 'static) {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
         let _ = UnhookWindowsHookEx(hook);
         HOOK_THREAD.store(0, SeqCst);
-        WIN_DOWN.store(false, SeqCst);
     });
 }
 

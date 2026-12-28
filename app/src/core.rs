@@ -443,6 +443,36 @@ pub fn rebuild_index(roots: &[String]) {
     INDEX_BUILDING.store(false, Ordering::SeqCst);
 }
 
+// ───── Win held or not ─────
+/// Tells whether a key was pressed together with Win. The release of Win can pass unseen (the screen was locked
+/// with Win+L, a remote desktop took the keys), so the remembered state alone is never trusted: Windows must agree
+/// that the key is held, and after a pause the state starts anew.
+pub struct WinChord {
+    down: bool,
+    last: u64,
+}
+impl WinChord {
+    pub const fn new() -> WinChord {
+        WinChord { down: false, last: 0 }
+    }
+    /// Called for every key event. `is_win`: the event is of a Win key; `pressed`: it went down; `now`: ms;
+    /// `held`: Windows reports Win as held. True when this is a press made with Win.
+    pub fn key(&mut self, is_win: bool, pressed: bool, now: u64, held: bool) -> bool {
+        if now.saturating_sub(self.last) > 1500 {
+            self.down = false; // a key that is held repeats far more often
+        }
+        self.last = now;
+        if is_win {
+            self.down = pressed;
+            return false;
+        }
+        if !held {
+            self.down = false;
+        }
+        pressed && self.down
+    }
+}
+
 // ───── pictures ─────
 /// Windows bitmaps come as BGRA with the color already multiplied by the transparency; PNG wants plain RGBA.
 /// A picture whose transparency is zero everywhere simply does not use it.
@@ -683,5 +713,27 @@ mod tests {
         assert_eq!(px, [255, 128, 0, 128, 7, 6, 5, 255]);
         let data = png(2, 1, &px).unwrap();
         assert_eq!(&data[1..4], b"PNG");
+    }
+
+    #[test]
+    fn win_chord() {
+        let mut c = WinChord::new();
+        assert!(!c.key(false, true, 100, false)); // E alone
+        c.key(true, true, 200, false);
+        assert!(c.key(false, true, 300, true)); // Win+E
+        assert!(!c.key(false, false, 350, true));
+        assert!(c.key(false, true, 500, true)); // E again, Win still held
+        c.key(true, false, 600, true);
+        assert!(!c.key(false, true, 700, false));
+        // The release was missed and Windows knows it: E alone does nothing.
+        c.key(true, true, 1000, false);
+        assert!(!c.key(false, true, 1100, false));
+        // Locked with Win+L: Windows too may still say "held", but time has passed.
+        c.key(true, true, 2000, false);
+        c.key(false, true, 2050, true);
+        assert!(!c.key(false, true, 9000, true));
+        assert!(!c.key(false, true, 9100, true));
+        c.key(true, true, 9200, true);
+        assert!(c.key(false, true, 9300, true)); // and a real Win+E works again
     }
 }
