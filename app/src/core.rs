@@ -731,7 +731,7 @@ mod tests {
         assert_eq!(ix.search("берез зві", None, 10)[0].n, "Звіт Березень.PDF");
         assert_eq!(ix.search("*.pdf", None, 10).len(), 1);
         assert_eq!(ix.search("o", Some(&d.join("a").to_string_lossy()), 10).len(), 2); // one.txt, two.md
-        assert_eq!(ix.search("o", Some(&d.join("a/b").to_string_lossy()), 10).len(), 1);
+        assert_eq!(ix.search("o", Some(&d.join("a").join("b").to_string_lossy()), 10).len(), 1);
         assert!(ix.search("one", None, 10)[0].p.ends_with("a"));
         assert_eq!(ix.search("немає такого", None, 10).len(), 0);
         fs::remove_dir_all(d).unwrap();
@@ -828,7 +828,7 @@ mod tests {
         w("b/two.txt", "2222");
         w("b/dir/same.txt", "x");
         w("b/thing/in.txt", "folder");
-        let p = |s: &str| root.join(s).to_string_lossy().into_owned();
+        let p = |s: &str| s.split('/').fold(root.clone(), |r, x| r.join(x)).to_string_lossy().into_owned();
         let it = |s: &str| Item { src: p(s), dst: p("b"), name: String::new() };
         let r = plan(&[it("a/one.txt"), it("a/two.txt"), it("a/dir"), it("a/thing"), it("a/gone")], true);
         let names: Vec<_> = r.items.iter().map(|i| i.src.clone()).collect();
