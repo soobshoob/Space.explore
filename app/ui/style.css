@@ -125,6 +125,9 @@ body.sizing #side,body.sizing .panel{transition:none}body.sizing{cursor:col-resi
 .panel.act .curbar{background:var(--press);border-color:transparent}
 .list.enter .inner{animation:listin .18s ease-out}
 @keyframes listin{from{opacity:0;transform:translateY(6px)}}
+/* dates by age: the last hour, the last day, the last week */
+.r .c-d.d0{color:var(--good);opacity:1;font-weight:700}.r .c-d.d1{color:var(--good);opacity:1}.r .c-d.d2{opacity:.95}
+body.nocolor .r .c-d.d0,body.nocolor .r .c-d.d1{color:var(--ink)}body.nocolor .r .c-d.d1{font-weight:600}
 .r.sel .c-n span,.r.sel .c-t,.r.sel .c-s,.r.sel .c-d{color:var(--acc);opacity:1}
 body.selfill .r.sel,body.nocolor .r.sel{background:var(--press)}body.selfill .panel.act .curbar,body.nocolor .panel.act .curbar{border-color:var(--ink)}body.selfill .r.sel .c-n span,body.selfill .r.sel .c-t,body.selfill .r.sel .c-s,body.selfill .r.sel .c-d{color:inherit}
 .marq{position:absolute;z-index:3;border:1px solid var(--acc);background:color-mix(in srgb,var(--acc) 20%,transparent);border-radius:3px;pointer-events:none}.r.sel .c-n{font-weight:600}
