@@ -530,6 +530,78 @@ pub fn fm_status() -> (bool, bool) {
     (reg_get(DIR_KEYS[0]).as_deref() == Some(VERB), reg_get(&format!("{NEW_WINDOW}\\shell\\opennewwindow\\command")).is_some())
 }
 
+// ───── Win+E while the app is running ─────
+// The registry entry alone is not always enough: another program may take the key first.
+// While the app runs (also in the tray), it watches for Win+E itself and opens its window.
+static HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static E_SWALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ON_WIN_E: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn key_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use std::sync::atomic::Ordering::Relaxed;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, GetAsyncKeyState, KEYEVENTF_KEYUP, KEYBD_EVENT_FLAGS};
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
+    if code >= 0 {
+        let key = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let msg = wparam.0 as u32;
+        let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        match key.vkCode {
+            0x5B | 0x5C => WIN_DOWN.store(down, Relaxed), // left and right Win
+            0x45 => {
+                let held = |vk: i32| GetAsyncKeyState(vk) < 0;
+                if down && WIN_DOWN.load(Relaxed) && !held(0x11) && !held(0x12) && !held(0x10) {
+                    if !E_SWALLOWED.swap(true, Relaxed) {
+                        // An empty key press, so that releasing Win does not open the Start menu.
+                        keybd_event(0xFF, 0, KEYBD_EVENT_FLAGS(0), 0);
+                        keybd_event(0xFF, 0, KEYEVENTF_KEYUP, 0);
+                        if let Some(f) = ON_WIN_E.get() {
+                            f();
+                        }
+                    }
+                    return LRESULT(1);
+                }
+                if up && E_SWALLOWED.swap(false, Relaxed) {
+                    return LRESULT(1);
+                }
+            }
+            _ => {}
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// Starts or stops watching for Win+E. `open` is called on each press; it must return at once.
+pub fn watch_win_e(on: bool, open: impl Fn() + Send + Sync + 'static) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, MSG, WH_KEYBOARD_LL, WM_QUIT};
+    let _ = ON_WIN_E.set(Box::new(open));
+    let running = HOOK_THREAD.load(SeqCst);
+    if !on {
+        if running != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(running, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+        return;
+    }
+    if running != 0 {
+        return;
+    }
+    std::thread::spawn(|| unsafe {
+        let module = GetModuleHandleW(None).ok();
+        let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_hook), module.map(|m| m.into()), 0) else { return };
+        HOOK_THREAD.store(GetCurrentThreadId(), SeqCst);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+        let _ = UnhookWindowsHookEx(hook);
+        HOOK_THREAD.store(0, SeqCst);
+        WIN_DOWN.store(false, SeqCst);
+    });
+}
+
 // ───── self-test of "default file manager" ─────
 #[derive(Serialize)]
 pub struct Check {

@@ -317,8 +317,17 @@ fn set_default_fm(on: bool) -> R<()> {
     shell::set_default_fm(on)
 }
 #[tauri::command]
-fn set_win_e(on: bool) -> R<()> {
+fn set_win_e(app: AppHandle, on: bool) -> R<()> {
+    watch_win_e(&app, on);
     shell::set_win_e(on)
+}
+/// While the app runs, Win+E brings its window up directly, whatever else listens for the key.
+fn watch_win_e(app: &AppHandle, on: bool) {
+    let app = app.clone();
+    shell::watch_win_e(on, move || {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || show_main(&handle));
+    });
 }
 /// Self-test of the "default file manager" setting; see shell::self_test.
 #[tauri::command]
@@ -395,6 +404,9 @@ fn main() {
                 .build()?;
             shell::clear_backing(hwnd(&win));
             clear_later(app.handle().clone());
+            if shell::fm_status().1 {
+                watch_win_e(app.handle(), true);
+            }
             shell::set_accent(hwnd(&win), 4, (28, 29, 33, 100));
 
             let show = MenuItem::with_id(app, "show", shell::tr("Показати Space.explore", "Show Space.explore"), true, None::<&str>)?;
