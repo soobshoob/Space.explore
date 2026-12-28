@@ -196,7 +196,8 @@ function renderPanel(p) {
   const ad = $('.addr', el), keep = ad && document.activeElement === ad ? { v: ad.value, a: ad.selectionStart, b: ad.selectionEnd } : null;
   if (old && el._tab === t) t.top = t.view === 'brief' ? old.scrollLeft : old.scrollTop; el._tab = t;
   el.classList.toggle('act', S.act === p);
-  const tabs = pn.tabs.map((x, i) => `<button class="tab${i === pn.ti ? ' on' : ''}" data-tab="${i}" title="${esc(x.path)}"><span>${esc(x.mode === 'search' ? L(13) : x.mode === 'trash' ? L(32) : base(x.path))}${x.mode === 'branch' ? ' ⋯' : ''}</span>${pn.tabs.length > 1 ? `<i class="x" data-close="${i}">${ic('x', 12)}</i>` : ''}</button>`).join('');
+  const tabName = x => x.mode === 'search' ? L(13) : x.mode === 'trash' ? L(32) : base(x.path);
+  const tabs = pn.tabs.map((x, i) => `<button class="tab${i === pn.ti ? ' on' : ''}${tabName(x).length <= 12 ? ' short' : ''}" data-tab="${i}" title="${esc(x.path)}"><span>${esc(x.mode === 'search' ? L(13) : x.mode === 'trash' ? L(32) : base(x.path))}${x.mode === 'branch' ? ' ⋯' : ''}</span>${pn.tabs.length > 1 ? `<i class="x" data-close="${i}">${ic('x', 12)}</i>` : ''}</button>`).join('');
   const segs = []; if (t.mode !== 'trash') for (let q = t.path; q !== null; q = parent(q)) segs.unshift(q);
   const crumbs = segs.map((q, i) => `${i ? '<i>›</i>' : ''}<button class="cr" data-cr="${esc(q)}">${esc(i ? base(q) : (DRIVES.find(d => d.letter === driveOf(q)) || {}).label || q)}</button>`).join('') + (t.mode ? `${segs.length ? '<i>›</i>' : ''}<button class="cr">${t.mode === 'branch' ? L(14) : t.mode === 'trash' ? L(32) : L(15)}</button>` : '');
   const sh = (k, l, c) => `<button class="${c}${t.sort.k === k ? ' s' : ''}" data-sort="${k}">${l}${t.sort.k === k ? (t.sort.d > 0 ? ' ↑' : ' ↓') : ''}</button>`;
@@ -273,7 +274,9 @@ function renderSide(flip) {
     hot: () => S.hot.map((p, i) => it(p, base(p), fi(p), '', `<i class="rm" data-hotrm="${i}">${ic('x', 11)}</i>`)).join('') || L(31),
     places: () => PLACES.filter(x => !gone.has(x.path)).map(x => it(x.path, (PLACE_NAMES[x.icon] || [x.name, x.name])[LANG === 'en' ? 1 : 0], ic(x.icon), '', `<i class="rm" data-plrm="${esc(x.path)}">${ic('x', 11)}</i>`)).join('') + (gone.has('trash') ? '' : `<button class="si" data-trash>${ic('trash')}<span>${L(32)}</span><i class="rm" data-plrm="trash">${ic('x', 11)}</i></button>`),
     drives: () => DRIVES.map(d => { const used = d.total ? 1 - d.free / d.total : 0; return `<button class="si drv2${driveOf(A().path) === d.letter ? ' on' : ''}" data-go="${d.letter}\\"><div>${ic(d.kind === 2 ? 'usb' : d.kind === 4 ? 'net' : 'drive')}<span>${esc(d.label || L(33))} (${d.letter})</span><small>${d.total ? fsize(d.free) : ''}</small></div>${d.total ? `<u><i class="${used > .9 ? 'full' : ''}" style="width:${(used * 100).toFixed(1)}%"></i></u>` : ''}</button>`; }).join(''),
-    rdirs: () => S.recent.dirs.slice(0, 7).map(p => it(p, base(p), fi(p))).join(''),
+    // folders with the same name are told apart by the folder they are in
+    rdirs: () => { const list = S.recent.dirs.slice(0, 7), n = {}; list.forEach(p => { const k = base(p).toLowerCase(); n[k] = (n[k] || 0) + 1; });
+      return list.map(p => it(p, base(p), fi(p), n[base(p).toLowerCase()] > 1 ? `<em>${esc(base(parent(p)) || parent(p))}</em>` : '')).join(''); },
     rfiles: () => S.recent.files.slice(0, 7).map(p => `<button class="si" data-file="${esc(p)}" title="${esc(p)}">${ic(kind({ n: base(p), d: false }))}<span>${esc(base(p))}</span></button>`).join(''),
   };
   let h = '';
