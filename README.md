@@ -86,7 +86,7 @@ F1 показує всі клавіші.
 
 ### Ліцензія
 
-Умови — у [LICENSE.uk.md](LICENSE.uk.md); головною є [англійська версія](LICENSE.md). Коротко: користуватися, змінювати й поширювати можна безкоштовно, зокрема на роботі. Не можна продавати програму, брати гроші за її встановлення, змінювати назву чи видавати її за свою.
+Умови — у [LICENSE.uk.md](LICENSE.uk.md); головною є [англійська версія](LICENSE.md). Коротко: користуватися, змінювати й поширювати можна безкоштовно, зокрема на роботі. Не можна продавати програму, змінювати її назву чи видавати її за свою. Платне встановлення, налаштування чи підтримку може пропонувати лише автор.
 
 Чужі складники (шрифт Onest, бібліотеки Rust, WebView2) мають власні ліцензії: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 
@@ -153,6 +153,6 @@ The interface opens in a browser without building: `app/ui/index.html` runs on a
 
 ### License
 
-The terms are in [LICENSE.md](LICENSE.md); there is also a [Ukrainian version](LICENSE.uk.md). In short: using, changing and sharing the program is free of charge, at work too. You may not sell it, charge for installing it, change its name or present it as your own.
+The terms are in [LICENSE.md](LICENSE.md); there is also a [Ukrainian version](LICENSE.uk.md). In short: using, changing and sharing the program is free of charge, at work too. You may not sell it, change its name or present it as your own. Only the author may offer paid installation, setup or support.
 
 Third-party parts (the Onest typeface, Rust libraries, WebView2) keep their own licenses: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
