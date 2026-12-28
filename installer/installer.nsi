@@ -67,7 +67,8 @@ FunctionEnd
 Section "$(SecApp)" SEC_APP
   SectionIn RO
   ; A running copy would keep the file locked.
-  nsExec::Exec 'taskkill /F /IM SpaceExplore*'
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  nsExec::Exec 'taskkill /F /IM SpaceExplore_*'   ; development copies; the pattern must not match this setup file
   Sleep 400
   SetOutPath "$INSTDIR"
   File "${SRC}\${EXE}"
@@ -114,7 +115,8 @@ SectionEnd
 !macroend
 
 Section "Uninstall"
-  nsExec::Exec 'taskkill /F /IM SpaceExplore*'
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  nsExec::Exec 'taskkill /F /IM SpaceExplore_*'   ; development copies; the pattern must not match this setup file
   Sleep 400
   ; Everything the app may have switched on in Windows is switched off, so folders and Win+E go back to File Explorer.
   !insertmacro DropVerb "Directory"
