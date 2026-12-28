@@ -91,6 +91,7 @@ body.nocolor .drv2 u i{opacity:.7} body.nocolor .drv2 u i.full{background:var(--
 .path{display:flex;align-items:center;gap:2px;height:32px;flex:none;min-width:0}
 .drv{height:26px;border-radius:13px;background:var(--press);border:0;padding:0 10px 0 9px;display:flex;align-items:center;gap:6px;font-weight:600;flex:none}
 .crumbs{display:flex;align-items:center;min-width:0;flex:1;overflow:hidden;direction:rtl}
+.crumbs{cursor:text}.crumbs .cr{cursor:default}.crumbs .addr{direction:ltr;height:26px;border-radius:13px;padding:0 12px}
 .crumbs>div{display:flex;align-items:center;direction:ltr;white-space:nowrap}
 .cr{background:none;border:0;border-radius:9px;padding:4px 6px} .cr:hover{background:var(--press)} .cr:last-of-type{font-weight:600}
 .crumbs i{opacity:.4;font-style:normal;margin:0 -1px}
