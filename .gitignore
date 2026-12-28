@@ -1,0 +1,10 @@
+target/
+dist/
+app/gen/
+build.log
+*.lst
+# local working notes and early mockups
+claude/
+design/
+FEATURES.md
+brand/logo-options.html

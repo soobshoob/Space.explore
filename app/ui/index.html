@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Space.explore</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="wall"><i class="sun"></i><i class="m1"></i><i class="m2"></i></div>
+<div id="win">
+  <div id="top" data-tauri-drag-region></div>
+  <div id="main">
+    <aside id="side"></aside>
+    <div id="panes"><section class="panel" data-p="0"></section><section class="panel" data-p="1"></section><button id="edge"></button></div>
+  </div>
+  <div id="bottom">
+    <div id="cmd"><label id="cmdp"></label><input id="cmdi" spellcheck="false" autocomplete="off" placeholder=""></div>
+    <div id="fk"></div>
+  </div>
+  <div id="island"></div>
+</div>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

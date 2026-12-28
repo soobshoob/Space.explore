@@ -1,0 +1,538 @@
+// Everything done through Windows itself: drives, copying and deleting with the system dialogs,
+// launching programs, the File Explorer menu, autostart.
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use windows::core::{s, w, Interface, HSTRING, PCSTR, PCWSTR};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{FillRect, GetDCEx, GetStockObject, ReleaseDC, BLACK_BRUSH, DCX_CACHE, HBRUSH};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GetClientRect, SetForegroundWindow, TrackPopupMenuEx, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM,
+    WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
+};
+
+type R<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(x: E) -> String {
+    x.to_string()
+}
+fn hw(h: isize) -> HWND {
+    HWND(h as *mut core::ffi::c_void)
+}
+
+// ───── drives and standard folders ─────
+#[derive(Serialize)]
+pub struct Drive {
+    pub letter: String,
+    pub label: String,
+    pub total: u64,
+    pub free: u64,
+    pub kind: u32, // 2 removable, 3 fixed, 4 network, 5 optical
+}
+
+pub fn drives() -> Vec<Drive> {
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for i in 0..26u8 {
+        if mask >> i & 1 == 0 {
+            continue;
+        }
+        let letter = format!("{}:", (b'A' + i) as char);
+        let root = HSTRING::from(format!("{letter}\\"));
+        let kind = unsafe { GetDriveTypeW(&root) };
+        let mut label = [0u16; 64];
+        let (mut total, mut free) = (0u64, 0u64);
+        unsafe {
+            let _ = GetVolumeInformationW(&root, Some(&mut label), None, None, None, None);
+            let _ = GetDiskFreeSpaceExW(&root, None, Some(&mut total), Some(&mut free));
+        }
+        let len = label.iter().position(|&c| c == 0).unwrap_or(0);
+        out.push(Drive { letter, label: String::from_utf16_lossy(&label[..len]), total, free, kind });
+    }
+    out
+}
+
+#[derive(Serialize)]
+pub struct Place {
+    pub name: String,
+    pub path: String,
+    pub icon: String,
+}
+
+pub fn known_folders() -> Vec<Place> {
+    let ids = [
+        (&FOLDERID_Profile, "Home", "home"),
+        (&FOLDERID_Desktop, "Desktop", "desk"),
+        (&FOLDERID_Downloads, "Downloads", "down"),
+        (&FOLDERID_Documents, "Documents", "file"),
+        (&FOLDERID_Pictures, "Pictures", "img"),
+        (&FOLDERID_Music, "Music", "music"),
+        (&FOLDERID_Videos, "Videos", "video"),
+    ];
+    let mut out = Vec::new();
+    for (id, name, icon) in ids {
+        unsafe {
+            if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) {
+                if let Ok(path) = p.to_string() {
+                    out.push(Place { name: name.into(), path, icon: icon.into() });
+                }
+                CoTaskMemFree(Some(p.0 as *const core::ffi::c_void));
+            }
+        }
+    }
+    out
+}
+
+// ───── copy, move, delete, create — through the same mechanism File Explorer uses ─────
+#[derive(Deserialize)]
+pub struct Op {
+    pub kind: String, // copy | move | delete | rename | new_dir | new_file
+    #[serde(default)]
+    pub src: String,
+    #[serde(default)]
+    pub dst: String, // destination folder
+    #[serde(default)]
+    pub name: String, // new name, if needed
+}
+
+/// Returns true if the user cancelled or skipped something.
+pub fn file_op(owner: isize, ops: &[Op], recycle: bool, quiet: bool) -> R<bool> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = file_op_inner(owner, ops, recycle, quiet);
+        CoUninitialize();
+        result.map_err(|x| x.message())
+    }
+}
+
+unsafe fn file_op_inner(owner: isize, ops: &[Op], recycle: bool, quiet: bool) -> windows::core::Result<bool> {
+    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+    let mut flags = FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOFX_NOMINIMIZEBOX;
+    if recycle {
+        flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
+    }
+    if quiet {
+        flags |= FOF_NOCONFIRMATION;
+    }
+    op.SetOperationFlags(flags)?;
+    if owner != 0 {
+        op.SetOwnerWindow(hw(owner))?;
+    }
+    let item = |p: &str| -> windows::core::Result<IShellItem> { SHCreateItemFromParsingName(&HSTRING::from(p), None) };
+    for o in ops {
+        let name_h = HSTRING::from(o.name.as_str());
+        let name = if o.name.is_empty() { PCWSTR::null() } else { PCWSTR(name_h.as_ptr()) };
+        match o.kind.as_str() {
+            "copy" => op.CopyItem(&item(&o.src)?, &item(&o.dst)?, name, None)?,
+            "move" => op.MoveItem(&item(&o.src)?, &item(&o.dst)?, name, None)?,
+            "delete" => op.DeleteItem(&item(&o.src)?, None)?,
+            "rename" => op.RenameItem(&item(&o.src)?, name, None)?,
+            "new_dir" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_DIRECTORY.0, name, PCWSTR::null(), None)?,
+            "new_file" => op.NewItem(&item(&o.dst)?, FILE_ATTRIBUTE_NORMAL.0, name, PCWSTR::null(), None)?,
+            _ => {}
+        }
+    }
+    op.PerformOperations()?;
+    Ok(op.GetAnyOperationsAborted()?.as_bool())
+}
+
+// ───── launching ─────
+/// verb: "" is the default action, "openas" is Open with, "properties" is Properties.
+pub fn execute(owner: isize, path: &str, verb: &str) -> R<()> {
+    let file = HSTRING::from(path);
+    let verb_h = HSTRING::from(verb);
+    let dir = HSTRING::from(Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST,
+        hwnd: hw(owner),
+        lpVerb: if verb.is_empty() { PCWSTR::null() } else { PCWSTR(verb_h.as_ptr()) },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info).map_err(|x| x.message()) }
+}
+
+pub fn run_program(exe: &str, args: &[String], cwd: &str) -> R<()> {
+    let mut c = std::process::Command::new(exe);
+    c.args(args);
+    if !cwd.is_empty() && Path::new(cwd).is_dir() {
+        c.current_dir(cwd);
+    }
+    c.spawn().map(|_| ()).map_err(e)
+}
+
+/// A command from the manager's command line: in its own console window that stays open.
+pub fn run_cmd(command: &str, cwd: &str) -> R<()> {
+    use std::os::windows::process::CommandExt;
+    let mut c = std::process::Command::new("cmd.exe");
+    c.raw_arg("/K").raw_arg(command).creation_flags(0x10); // CREATE_NEW_CONSOLE
+    if Path::new(cwd).is_dir() {
+        c.current_dir(cwd);
+    }
+    c.spawn().map(|_| ()).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct Archiver {
+    pub name: String,
+    pub gui: String,     // the program with progress windows (like 7zG)
+    pub manager: String, // the archiver's own window
+}
+
+/// NanaZip if installed, otherwise 7-Zip.
+pub fn find_archiver() -> Option<Archiver> {
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let apps = PathBuf::from(local).join("Microsoft").join("WindowsApps");
+        let gui = apps.join("NanaZipG.exe");
+        // These are Store app aliases: a plain "exists" check does not work on them.
+        if std::fs::symlink_metadata(&gui).is_ok() {
+            return Some(Archiver { name: "NanaZip".into(), gui: s(gui), manager: s(apps.join("NanaZip.exe")) });
+        }
+    }
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(pf) = std::env::var_os(var) {
+            let dir = PathBuf::from(pf).join("7-Zip");
+            if dir.join("7zG.exe").is_file() {
+                return Some(Archiver { name: "7-Zip".into(), gui: s(dir.join("7zG.exe")), manager: s(dir.join("7zFM.exe")) });
+            }
+        }
+    }
+    None
+}
+
+// ───── autostart ─────
+const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_NAME: PCWSTR = w!("SpaceExplore");
+
+pub fn get_autostart() -> bool {
+    let mut size = 0u32;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, Some(&mut size)).is_ok() }
+}
+
+pub fn set_autostart(on: bool) -> R<()> {
+    unsafe {
+        if !on {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
+            return Ok(());
+        }
+        let exe = stable_exe()?;
+        let value: Vec<u16> = format!("\"{}\" --hidden", exe.to_string_lossy()).encode_utf16().chain(std::iter::once(0)).collect();
+        RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, REG_SZ.0, Some(value.as_ptr() as *const core::ffi::c_void), (value.len() * 2) as u32)
+            .ok()
+            .map_err(|x| x.message())
+    }
+}
+
+// ───── File Explorer menu for the selected files ─────
+thread_local! {
+    static MENU2: RefCell<Option<IContextMenu2>> = const { RefCell::new(None) };
+    static MENU3: RefCell<Option<IContextMenu3>> = const { RefCell::new(None) };
+}
+
+/// While the menu is open the window forwards messages to it; without that Open with and Send to do not expand.
+unsafe extern "system" fn menu_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match msg {
+        WM_MENUCHAR => {
+            if let Some(m) = MENU3.with(|m| m.borrow().clone()) {
+                let mut res = LRESULT(0);
+                if m.HandleMenuMsg2(msg, wp, lp, Some(&mut res)).is_ok() {
+                    return res;
+                }
+            }
+        }
+        WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM => {
+            if let Some(m) = MENU3.with(|m| m.borrow().clone()) {
+                if m.HandleMenuMsg2(msg, wp, lp, None).is_ok() {
+                    return LRESULT(if msg == WM_INITMENUPOPUP { 0 } else { 1 });
+                }
+            } else if let Some(m) = MENU2.with(|m| m.borrow().clone()) {
+                if m.HandleMenuMsg(msg, wp, lp).is_ok() {
+                    return LRESULT(if msg == WM_INITMENUPOPUP { 0 } else { 1 });
+                }
+            }
+        }
+        _ => {}
+    }
+    DefSubclassProc(h, msg, wp, lp)
+}
+
+/// Shows the File Explorer menu at a screen point. All paths must lie in one folder.
+pub fn context_menu(owner: isize, paths: &[String], x: i32, y: i32, extended: bool) -> R<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+        for p in paths {
+            let mut pidl = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None).is_ok() && !pidl.is_null() {
+                pidls.push(pidl);
+            }
+        }
+        let result = (|| -> windows::core::Result<()> {
+            let Some(first) = pidls.first() else { return Ok(()) };
+            let folder: IShellFolder = SHBindToParent(*first, None)?;
+            let children: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| ILFindLastID(*p) as *const ITEMIDLIST).collect();
+            let cm: IContextMenu = folder.GetUIObjectOf(hw(owner), &children, None)?;
+            let menu = CreatePopupMenu()?;
+            let flags = CMF_NORMAL | CMF_EXPLORE | if extended { CMF_EXTENDEDVERBS } else { 0 };
+            cm.QueryContextMenu(menu, 0, 1, 0x7FFF, flags).ok()?;
+            MENU2.with(|m| *m.borrow_mut() = cm.cast().ok());
+            MENU3.with(|m| *m.borrow_mut() = cm.cast().ok());
+            let _ = SetWindowSubclass(hw(owner), Some(menu_proc), 0x6C43, 0);
+            let _ = SetForegroundWindow(hw(owner));
+            let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, hw(owner), None).0;
+            let _ = RemoveWindowSubclass(hw(owner), Some(menu_proc), 0x6C43);
+            MENU2.with(|m| *m.borrow_mut() = None);
+            MENU3.with(|m| *m.borrow_mut() = None);
+            if cmd > 0 {
+                let info = CMINVOKECOMMANDINFO {
+                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                    hwnd: hw(owner),
+                    lpVerb: PCSTR((cmd - 1) as usize as *const u8),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                let _ = cm.InvokeCommand(&info);
+            }
+            let _ = DestroyMenu(menu);
+            Ok(())
+        })();
+        for p in pidls {
+            ILFree(Some(p as *const ITEMIDLIST));
+        }
+        result.map_err(|x| x.message())
+    }
+}
+
+// ───── window backing ─────
+/// Paints the window backing black, including the area under the web content. To Windows glass black means
+/// "transparent"; anything else (such as a white fill left from the window's previous size) covers the glass.
+pub fn clear_backing(owner: isize) {
+    if owner == 0 {
+        return;
+    }
+    unsafe {
+        let hwnd = hw(owner);
+        // DCX_CACHE without DCX_CLIPCHILDREN: we paint under the child window with the content too.
+        let dc = GetDCEx(Some(hwnd), None, DCX_CACHE);
+        if dc.is_invalid() {
+            return;
+        }
+        let mut rc = RECT::default();
+        if GetClientRect(hwnd, &mut rc).is_ok() {
+            FillRect(dc, &rc, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+        }
+        ReleaseDC(Some(hwnd), dc);
+    }
+}
+
+// ───── glass ─────
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    color: u32, // AABBGGRR
+    animation: u32,
+}
+#[repr(C)]
+struct CompositionData {
+    attribute: u32,
+    data: *mut core::ffi::c_void,
+    size: usize,
+}
+
+/// Blur of what is behind the window with our own tint — without the milky veil of system acrylic
+/// and without dimming when the window is inactive. state: 0 off, 3 blur, 4 glass (acrylic).
+pub fn set_accent(owner: isize, state: u32, rgba: (u8, u8, u8, u8)) -> bool {
+    if owner == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
+        let Some(f) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else { return false };
+        let f: unsafe extern "system" fn(HWND, *mut CompositionData) -> i32 = std::mem::transmute(f);
+        let (r, g, b, a) = rgba;
+        let mut policy = AccentPolicy { state, flags: 2, color: (a as u32) << 24 | (b as u32) << 16 | (g as u32) << 8 | r as u32, animation: 0 };
+        let mut data = CompositionData { attribute: 19, data: &mut policy as *mut _ as *mut core::ffi::c_void, size: std::mem::size_of::<AccentPolicy>() };
+        f(hw(owner), &mut data) != 0
+    }
+}
+
+// ───── replacing an older copy ─────
+const EXE: &str = "SpaceExplore.exe";
+/// Process names of this app: the current one and the one it had before it was renamed.
+const FAMILY: [&str; 2] = ["spaceexplore", "glasscommander"];
+
+/// If a newer build is started under another file name (for example SpaceExplore_0.3.0.exe),
+/// it closes earlier copies of the app and writes itself in place of SpaceExplore.exe.
+/// Copies still running under the old name are closed in any case.
+pub fn replace_older() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    let Ok(me) = std::env::current_exe() else { return };
+    let Some(dir) = me.parent() else { return };
+    let my_name = me.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let main = dir.join(EXE);
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let versioned = my_name != EXE.to_lowercase() && my_name.starts_with(FAMILY[0]);
+    let newer = versioned && !matches!((time(&me), time(&main)), (Some(mine), Some(theirs)) if mine <= theirs);
+    let mut killed = false;
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut ok = Process32FirstW(snap, &mut pe).is_ok();
+            while ok {
+                let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+                let name = String::from_utf16_lossy(&pe.szExeFile[..len]).to_lowercase();
+                let ours = name.starts_with(FAMILY[1]) || (newer && name.starts_with(FAMILY[0]));
+                if ours && name.ends_with(".exe") && pe.th32ProcessID != std::process::id() {
+                    if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pe.th32ProcessID) {
+                        killed |= TerminateProcess(h, 0).is_ok();
+                        let _ = CloseHandle(h);
+                    }
+                }
+                ok = Process32NextW(snap, &mut pe).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    if killed {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if newer {
+        let _ = std::fs::copy(&me, &main);
+    }
+}
+
+/// The app used to be called GlassCommander. What the user had turned on under that name
+/// (start with Windows, opening folders, Win+E) is moved to the new name; the old entries are removed.
+pub fn migrate_old_name() {
+    const OLD_VERB: &str = "glasscommander";
+    unsafe {
+        let old = w!("GlassCommander");
+        let mut size = 0u32;
+        if RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, old, RRF_RT_REG_SZ, None, None, Some(&mut size)).is_ok() {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, old);
+            let _ = set_autostart(true);
+        }
+        let mut had = false;
+        for key in DIR_KEYS {
+            let verb = format!("{key}\\{OLD_VERB}");
+            let default_old = reg_get(key).as_deref() == Some(OLD_VERB);
+            if default_old || reg_get(&format!("{verb}\\command")).is_some() {
+                had |= default_old;
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(verb.as_str()));
+                if default_old {
+                    let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), PCWSTR::null());
+                }
+            }
+        }
+        if had {
+            let _ = set_default_fm(true);
+        }
+    }
+    if reg_get(&format!("{NEW_WINDOW}\\shell\\opennewwindow\\command")).is_some_and(|c| c.to_lowercase().contains(OLD_VERB)) {
+        let _ = set_win_e(true);
+    }
+}
+
+/// Empties the Recycle Bin; Windows asks for confirmation itself.
+pub fn empty_bin(owner: isize) {
+    unsafe {
+        let _ = SHEmptyRecycleBinW(Some(hw(owner)), PCWSTR::null(), 0);
+    }
+}
+
+// ───── default file manager ─────
+// Everything is written to HKEY_CURRENT_USER only and fully removed when turned off.
+const VERB: &str = "spaceexplore";
+const DIR_KEYS: [&str; 2] = ["Software\\Classes\\Directory\\shell", "Software\\Classes\\Drive\\shell"];
+/// Windows reads this key when it opens a new File Explorer window, Win+E included.
+const NEW_WINDOW: &str = "Software\\Classes\\CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+
+fn reg_set(key: &str, name: Option<&str>, value: &str) -> R<()> {
+    let data: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let name_h = HSTRING::from(name.unwrap_or(""));
+    let name_p = if name.is_some() { PCWSTR(name_h.as_ptr()) } else { PCWSTR::null() };
+    unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), name_p, REG_SZ.0, Some(data.as_ptr() as *const core::ffi::c_void), (data.len() * 2) as u32)
+            .ok()
+            .map_err(|x| x.message())
+    }
+}
+fn reg_get(key: &str) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut core::ffi::c_void), Some(&mut size)).ok().ok()?;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+/// The app's stable path: SpaceExplore.exe next to us, even when a build with a version in its name is running.
+fn stable_exe() -> R<PathBuf> {
+    let me = std::env::current_exe().map_err(e)?;
+    let main = me.with_file_name(EXE);
+    Ok(if main.is_file() { main } else { me })
+}
+fn exe_quoted() -> R<String> {
+    Ok(format!("\"{}\"", stable_exe()?.to_string_lossy()))
+}
+
+/// Folders and drives open in this app instead of File Explorer.
+pub fn set_default_fm(on: bool) -> R<()> {
+    for key in DIR_KEYS {
+        let verb = format!("{key}\\{VERB}");
+        if on {
+            reg_set(&format!("{verb}\\command"), None, &format!("{} \"%1\"", exe_quoted()?))?;
+            reg_set(key, None, VERB)?;
+        } else {
+            unsafe {
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(verb.as_str()));
+                if reg_get(key).as_deref() == Some(VERB) {
+                    let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), PCWSTR::null());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Win+E and "new File Explorer window" start this app.
+pub fn set_win_e(on: bool) -> R<()> {
+    if on {
+        let cmd = format!("{NEW_WINDOW}\\shell\\opennewwindow\\command");
+        reg_set(&cmd, None, &exe_quoted()?)?;
+        reg_set(&cmd, Some("DelegateExecute"), "")
+    } else {
+        unsafe {
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(NEW_WINDOW));
+            let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(NEW_WINDOW));
+        }
+        Ok(())
+    }
+}
+
+pub fn fm_status() -> (bool, bool) {
+    (reg_get(DIR_KEYS[0]).as_deref() == Some(VERB), reg_get(&format!("{NEW_WINDOW}\\shell\\opennewwindow\\command")).is_some())
+}
+
+// ───── interface language ─────
+pub static LANG_EN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Picks the Ukrainian or the English text for messages that come from the core.
+pub fn tr(uk: &'static str, en: &'static str) -> &'static str {
+    if LANG_EN.load(std::sync::atomic::Ordering::Relaxed) { en } else { uk }
+}

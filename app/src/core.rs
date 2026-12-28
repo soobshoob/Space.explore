@@ -1,0 +1,590 @@
+// The core: reading folders, folder sizes, search, reading files. Standard library only.
+use serde::Serialize;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// Jobs numbered below this are cancelled (the user has left the folder).
+pub static CANCEL_BELOW: AtomicU64 = AtomicU64::new(0);
+fn cancelled(gen: u64) -> bool {
+    gen < CANCEL_BELOW.load(Ordering::Relaxed)
+}
+
+pub const ATTR_HIDDEN: u32 = 0x2;
+pub const ATTR_DIR: u32 = 0x10;
+pub const ATTR_REPARSE: u32 = 0x400;
+
+/// A folder entry. Field names are short so large folders reach the interface faster.
+#[derive(Serialize)]
+pub struct Entry {
+    pub n: String, // name
+    pub d: bool,   // is a folder
+    pub s: u64,    // size
+    pub m: i64,    // modified, ms since 1970
+    pub a: u32,    // Windows attributes
+}
+
+#[cfg(windows)]
+fn meta(md: &fs::Metadata) -> (u32, u64, i64) {
+    use std::os::windows::fs::MetadataExt;
+    // Windows time: hundreds of nanoseconds since 1601.
+    (md.file_attributes(), md.file_size(), (md.last_write_time() / 10_000) as i64 - 11_644_473_600_000)
+}
+#[cfg(not(windows))]
+fn meta(md: &fs::Metadata) -> (u32, u64, i64) {
+    let ms = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+    (if md.is_dir() { ATTR_DIR } else { 0 }, md.len(), ms)
+}
+
+pub fn list_dir(path: &str) -> Result<Vec<Entry>, String> {
+    let rd = fs::read_dir(path).map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(256);
+    for ent in rd.flatten() {
+        // On Windows this data already came with the name: no extra disk access.
+        let Ok(md) = ent.metadata() else { continue };
+        let (a, s, m) = meta(&md);
+        let d = a & ATTR_DIR != 0;
+        out.push(Entry { n: ent.file_name().to_string_lossy().into_owned(), d, s: if d { 0 } else { s }, m, a });
+    }
+    Ok(out)
+}
+
+/// Size of a folder with everything in it. Several threads work through a shared queue of folders.
+pub fn dir_size(path: &str, gen: u64) -> Option<u64> {
+    let queue = Mutex::new(vec![PathBuf::from(path)]);
+    let total = AtomicU64::new(0);
+    let busy = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| loop {
+                if cancelled(gen) {
+                    return;
+                }
+                let next = {
+                    let mut q = queue.lock().unwrap();
+                    let p = q.pop();
+                    if p.is_some() {
+                        busy.fetch_add(1, Ordering::SeqCst);
+                    }
+                    p
+                };
+                let Some(dir) = next else {
+                    if busy.load(Ordering::SeqCst) == 0 {
+                        return;
+                    }
+                    std::thread::yield_now();
+                    continue;
+                };
+                let mut sum = 0u64;
+                let mut sub = Vec::new();
+                if let Ok(rd) = fs::read_dir(&dir) {
+                    for ent in rd.flatten() {
+                        let Ok(md) = ent.metadata() else { continue };
+                        let (a, s, _) = meta(&md);
+                        if a & ATTR_REPARSE != 0 {
+                            continue; // links and junctions are not followed, or the walk could loop
+                        }
+                        if a & ATTR_DIR != 0 {
+                            sub.push(ent.path());
+                        } else {
+                            sum += s;
+                        }
+                    }
+                }
+                total.fetch_add(sum, Ordering::Relaxed);
+                if !sub.is_empty() {
+                    queue.lock().unwrap().append(&mut sub);
+                }
+                busy.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    if cancelled(gen) {
+        None
+    } else {
+        Some(total.load(Ordering::Relaxed))
+    }
+}
+
+/// A mask as in Total Commander: * and ?, several separated by ";". Without wildcards it is a substring search.
+pub struct Mask(Vec<(Vec<char>, bool)>);
+impl Mask {
+    pub fn new(mask: &str) -> Mask {
+        let parts: Vec<_> = mask
+            .split(|c| c == ';' || c == '|')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| if s == "*.*" { "*" } else { s })
+            .map(|s| (s.to_lowercase().chars().collect::<Vec<_>>(), s.contains('*') || s.contains('?')))
+            .collect();
+        Mask(parts)
+    }
+    pub fn matches(&self, name: &str) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+        let low: Vec<char> = name.to_lowercase().chars().collect();
+        self.0.iter().any(|(p, wild)| {
+            if *wild {
+                wild_match(p, &low)
+            } else {
+                low.windows(p.len().max(1)).any(|w| w == &p[..]) || p.is_empty()
+            }
+        })
+    }
+}
+fn wild_match(p: &[char], s: &[char]) -> bool {
+    let (mut pi, mut si, mut star, mut mark) = (0, 0, usize::MAX, 0);
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = pi;
+            mark = si;
+            pi += 1;
+        } else if star != usize::MAX {
+            pi = star + 1;
+            mark += 1;
+            si = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+#[derive(Serialize)]
+pub struct Found {
+    pub p: String, // folder it lies in
+    pub n: String,
+    pub d: bool,
+    pub s: u64,
+    pub m: i64,
+    pub a: u32,
+}
+const MAX_FOUND: usize = 50_000;
+
+fn contains_text(path: &Path, size: u64, needle: &[u8]) -> bool {
+    if size > 64 * 1024 * 1024 || size < needle.len() as u64 {
+        return false;
+    }
+    let Ok(mut data) = fs::read(path) else { return false };
+    data.make_ascii_lowercase();
+    data.windows(needle.len()).any(|w| w == needle)
+}
+
+pub fn search(root: &str, mask: &str, text: &str, hidden: bool, files_only: bool, gen: u64) -> Vec<Found> {
+    let mask = Mask::new(mask);
+    let needle = text.to_lowercase().into_bytes();
+    let mut out = Vec::new();
+    let mut stack = vec![PathBuf::from(root)];
+    while let Some(dir) = stack.pop() {
+        if cancelled(gen) || out.len() >= MAX_FOUND {
+            break;
+        }
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        let parent = dir.to_string_lossy().into_owned();
+        for ent in rd.flatten() {
+            let Ok(md) = ent.metadata() else { continue };
+            let (a, s, m) = meta(&md);
+            if !hidden && a & ATTR_HIDDEN != 0 {
+                continue;
+            }
+            let d = a & ATTR_DIR != 0;
+            if d && a & ATTR_REPARSE == 0 {
+                stack.push(ent.path());
+            }
+            if d && (files_only || !needle.is_empty()) {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if !mask.matches(&name) {
+                continue;
+            }
+            if !needle.is_empty() && !contains_text(&ent.path(), s, &needle) {
+                continue;
+            }
+            out.push(Found { p: parent.clone(), n: name, d, s: if d { 0 } else { s }, m, a });
+        }
+    }
+    out
+}
+
+#[derive(Serialize)]
+pub struct Text {
+    pub text: String,
+    pub size: u64,
+    pub truncated: bool,
+    pub binary: bool,
+    pub head: Vec<u8>, // first bytes for the hex view
+}
+
+pub fn read_text(path: &str, max: usize) -> Result<Text, String> {
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut buf = Vec::with_capacity(max.min(size as usize) + 1);
+    f.by_ref().take(max as u64).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let utf16 = buf.starts_with(&[0xFF, 0xFE]);
+    let binary = !utf16 && buf.iter().take(4096).any(|&b| b == 0);
+    let text = if binary {
+        String::new()
+    } else if utf16 {
+        let units: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf)).into_owned()
+    };
+    let head = if binary { buf.iter().take(1024).copied().collect() } else { Vec::new() };
+    Ok(Text { text, size, truncated: size > buf.len() as u64, binary, head })
+}
+
+pub fn read_b64(path: &str, max: u64) -> Result<String, String> {
+    use base64::Engine;
+    let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > max {
+        return Err(crate::shell::tr("файл завеликий для перегляду", "the file is too large to preview").into());
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(fs::read(path).map_err(|e| e.to_string())?))
+}
+
+/// Renames a batch. Returns the list of errors; pairs that succeeded are already renamed.
+pub fn rename_many(pairs: &[(String, String)]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (from, to) in pairs {
+        if from == to {
+            continue;
+        }
+        if Path::new(to).exists() && !from.eq_ignore_ascii_case(to) {
+            errors.push(format!("{to}: {}", crate::shell::tr("уже існує", "already exists")));
+            continue;
+        }
+        if let Err(e) = fs::rename(from, to) {
+            errors.push(format!("{from}: {e}"));
+        }
+    }
+    errors
+}
+
+// ───── name index for instant search ─────
+// All file names sit in one string separated by newlines: a search is a single pass over memory.
+pub struct Index {
+    dirs: Vec<String>,
+    names: String,   // as on disk
+    lower: String,   // lowercase, the one we search
+    off_n: Vec<u32>, // start of each name in names; the end comes last
+    off_l: Vec<u32>, // start of each name in lower; the end comes last
+    parent: Vec<u32>,
+    is_dir: Vec<bool>,
+}
+pub static INDEX: std::sync::RwLock<Option<std::sync::Arc<Index>>> = std::sync::RwLock::new(None);
+pub static INDEX_BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static INDEX_SEEN: AtomicU64 = AtomicU64::new(0);
+const SKIP_DIRS: [&str; 5] = ["$recycle.bin", "system volume information", "winsxs", "$windows.~bt", "$windows.~ws"];
+
+impl Index {
+    pub fn len(&self) -> usize {
+        self.parent.len()
+    }
+    /// Walks the roots on several threads and builds the index.
+    pub fn build(roots: &[String]) -> Index {
+        INDEX_SEEN.store(0, Ordering::Relaxed);
+        let queue = Mutex::new(roots.iter().map(PathBuf::from).collect::<Vec<_>>());
+        let busy = AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 12);
+        let parts: Vec<Vec<(String, Vec<(String, bool)>)>> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    sc.spawn(|| {
+                        let mut out = Vec::new();
+                        loop {
+                            let next = {
+                                let mut q = queue.lock().unwrap();
+                                let p = q.pop();
+                                if p.is_some() {
+                                    busy.fetch_add(1, Ordering::SeqCst);
+                                }
+                                p
+                            };
+                            let Some(dir) = next else {
+                                if busy.load(Ordering::SeqCst) == 0 {
+                                    return out;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(1));
+                                continue;
+                            };
+                            let mut items = Vec::new();
+                            let mut sub = Vec::new();
+                            if let Ok(rd) = fs::read_dir(&dir) {
+                                for ent in rd.flatten() {
+                                    let Ok(md) = ent.metadata() else { continue };
+                                    let (a, _, _) = meta(&md);
+                                    let name = ent.file_name().to_string_lossy().into_owned();
+                                    let d = a & ATTR_DIR != 0;
+                                    if d && a & ATTR_REPARSE == 0 && !SKIP_DIRS.contains(&name.to_lowercase().as_str()) {
+                                        sub.push(ent.path());
+                                    }
+                                    items.push((name, d));
+                                }
+                            }
+                            INDEX_SEEN.fetch_add(items.len() as u64, Ordering::Relaxed);
+                            if !items.is_empty() {
+                                out.push((dir.to_string_lossy().into_owned(), items));
+                            }
+                            if !sub.is_empty() {
+                                queue.lock().unwrap().append(&mut sub);
+                            }
+                            busy.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let total: usize = parts.iter().flatten().map(|(_, v)| v.len()).sum();
+        let mut ix = Index { dirs: Vec::new(), names: String::new(), lower: String::new(), off_n: Vec::with_capacity(total + 1), off_l: Vec::with_capacity(total + 1), parent: Vec::with_capacity(total), is_dir: Vec::with_capacity(total) };
+        for (dir, items) in parts.into_iter().flatten() {
+            let id = ix.dirs.len() as u32;
+            ix.dirs.push(dir);
+            for (name, d) in items {
+                ix.off_n.push(ix.names.len() as u32);
+                ix.off_l.push(ix.lower.len() as u32);
+                ix.lower.push_str(&name.to_lowercase());
+                ix.lower.push('\n');
+                ix.names.push_str(&name);
+                ix.names.push('\n');
+                ix.parent.push(id);
+                ix.is_dir.push(d);
+            }
+        }
+        ix.off_n.push(ix.names.len() as u32);
+        ix.off_l.push(ix.lower.len() as u32);
+        ix
+    }
+
+    /// All query words must occur in the name. With * or ? the query works as a mask.
+    /// root limits the search to a folder and everything in it.
+    pub fn search(&self, query: &str, root: Option<&str>, limit: usize) -> Vec<Found> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let allowed: Option<Vec<bool>> = root.map(|r| {
+            let r = r.trim_end_matches('\\').to_lowercase();
+            self.dirs.iter().map(|d| { let d = d.to_lowercase(); let d = d.trim_end_matches('\\'); d == r || (d.starts_with(&r) && matches!(d.as_bytes().get(r.len()), Some(b'\\') | Some(b'/'))) }).collect()
+        });
+        let ok_dir = |i: usize| allowed.as_ref().map(|a| a[self.parent[i] as usize]).unwrap_or(true);
+        let name_l = |i: usize| &self.lower[self.off_l[i] as usize..self.off_l[i + 1] as usize - 1];
+        let mut hits: Vec<usize> = Vec::new();
+        const CAP: usize = 20_000;
+        if q.contains('*') || q.contains('?') {
+            let mask = Mask::new(&q);
+            for i in 0..self.len() {
+                if ok_dir(i) && mask.matches(name_l(i)) {
+                    hits.push(i);
+                    if hits.len() >= CAP { break; }
+                }
+            }
+        } else {
+            let words: Vec<&str> = q.split_whitespace().collect();
+            let first = words.iter().max_by_key(|w| w.len()).copied().unwrap_or("");
+            let mut pos = 0usize;
+            while let Some(h) = self.lower[pos..].find(first) {
+                let at = (pos + h) as u32;
+                let i = self.off_l.partition_point(|&o| o <= at) - 1;
+                pos = self.off_l[i + 1] as usize;
+                if i < self.len() && ok_dir(i) && words.iter().all(|w| name_l(i).contains(w)) {
+                    hits.push(i);
+                    if hits.len() >= CAP { break; }
+                }
+                if pos >= self.lower.len() { break; }
+            }
+        }
+        // Exact name first, then names starting with the query, then shorter ones.
+        let rank = |i: usize| { let n = name_l(i); (if n == q { 0 } else if n.starts_with(&q) { 1 } else { 2 }, n.len()) };
+        hits.sort_by_key(|&i| rank(i));
+        hits.truncate(limit);
+        hits.into_iter().map(|i| Found { p: self.dirs[self.parent[i] as usize].clone(), n: self.names[self.off_n[i] as usize..self.off_n[i + 1] as usize - 1].to_string(), d: self.is_dir[i], s: 0, m: 0, a: if self.is_dir[i] { ATTR_DIR } else { 0 } }).collect()
+    }
+}
+
+/// Rebuilds the index and swaps it in. While it builds, search keeps using the previous one.
+pub fn rebuild_index(roots: &[String]) {
+    if INDEX_BUILDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let ix = Index::build(roots);
+    *INDEX.write().unwrap() = Some(std::sync::Arc::new(ix));
+    INDEX_BUILDING.store(false, Ordering::SeqCst);
+}
+
+// ───── Recycle Bin ─────
+/// An item in the Recycle Bin. `p` is the folder it was deleted from, `rid` is the file that holds it now.
+#[derive(Serialize)]
+pub struct Trashed {
+    pub n: String,
+    pub p: String,
+    pub d: bool,
+    pub s: u64,
+    pub m: i64, // deleted, ms since 1970
+    pub a: u32,
+    pub rid: String,
+}
+
+/// Reads a `$I` record of the Recycle Bin: original path, size, deletion time.
+pub fn parse_trash_info(b: &[u8]) -> Option<(String, u64, i64)> {
+    if b.len() < 28 {
+        return None;
+    }
+    let num = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let name: &[u8] = match num(0) {
+        1 => &b[24..],
+        2 => {
+            let chars = u32::from_le_bytes(b[24..28].try_into().unwrap()) as usize;
+            b.get(28..28 + chars.checked_mul(2)?)?
+        }
+        _ => return None,
+    };
+    let wide: Vec<u16> = name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+    let path = String::from_utf16_lossy(&wide);
+    if path.is_empty() {
+        return None;
+    }
+    Some((path, num(8), (num(16) / 10_000) as i64 - 11_644_473_600_000))
+}
+
+/// Everything in the Recycle Bin of the given drives ("C:\\", "D:\\"). Only this user's part is readable.
+pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
+    let mut out = Vec::new();
+    for root in roots {
+        let Ok(users) = fs::read_dir(Path::new(root).join("$Recycle.Bin")) else { continue };
+        for user in users.flatten() {
+            let Ok(items) = fs::read_dir(user.path()) else { continue };
+            for item in items.flatten() {
+                let name = item.file_name().to_string_lossy().into_owned();
+                if !name.starts_with("$I") {
+                    continue;
+                }
+                let data = item.path().with_file_name(format!("$R{}", &name[2..]));
+                let Ok(md) = fs::symlink_metadata(&data) else { continue };
+                let Some((orig, size, deleted)) = fs::read(item.path()).ok().and_then(|b| parse_trash_info(&b)) else { continue };
+                let cut = orig.rfind('\\').unwrap_or(0);
+                let mut from = orig[..cut].to_string();
+                if from.len() == 2 {
+                    from.push('\\');
+                }
+                out.push(Trashed {
+                    n: orig[cut..].trim_start_matches('\\').to_string(),
+                    p: from,
+                    d: md.is_dir(),
+                    s: size,
+                    m: deleted,
+                    a: 0,
+                    rid: data.to_string_lossy().into_owned(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// After a restore or a delete: removes the `$I` records whose items are gone from the bin.
+pub fn trash_forget(rids: &[String]) {
+    for rid in rids {
+        let data = Path::new(rid);
+        let inside = data.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("$Recycle.Bin"));
+        let name = data.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if inside && name.starts_with("$R") && !data.exists() {
+            let _ = fs::remove_file(data.with_file_name(format!("$I{}", &name[2..])));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn masks() {
+        assert!(Mask::new("*.png;*.jpg").matches("Фото.JPG"));
+        assert!(!Mask::new("*.png").matches("a.png.txt"));
+        assert!(Mask::new("звіт").matches("Мій Звіт 3.docx"));
+        assert!(Mask::new("a?c*").matches("abcdef"));
+        assert!(Mask::new("*.*").matches("noext"));
+        assert!(Mask::new("").matches("x"));
+    }
+    #[test]
+    fn sizes_and_search() {
+        let d = std::env::temp_dir().join(format!("gc-test-{}", std::process::id()));
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(d.join("a/one.txt"), b"Hello World").unwrap();
+        fs::write(d.join("a/b/two.md"), vec![0u8; 1000]).unwrap();
+        let p = d.to_string_lossy().into_owned();
+        assert_eq!(dir_size(&p, u64::MAX), Some(1011));
+        assert_eq!(list_dir(&p).unwrap().len(), 1);
+        assert_eq!(search(&p, "*.md", "", true, true, u64::MAX).len(), 1);
+        assert_eq!(search(&p, "*", "hello w", true, true, u64::MAX).len(), 1);
+        assert_eq!(search(&p, "*", "", true, false, u64::MAX).len(), 4);
+        let t = read_text(&d.join("a/one.txt").to_string_lossy(), 5).unwrap();
+        assert!(t.truncated && t.text == "Hello" && !t.binary);
+        assert!(read_text(&d.join("a/b/two.md").to_string_lossy(), 100).unwrap().binary);
+        fs::create_dir_all(d.join("c/Глибоко")).unwrap();
+        fs::write(d.join("c/Глибоко/Звіт Березень.PDF"), b"x").unwrap();
+        let ix = Index::build(&[p.clone()]);
+        assert_eq!(ix.len(), 7);
+        assert_eq!(ix.search("звіт", None, 10).len(), 1);
+        assert_eq!(ix.search("берез зві", None, 10)[0].n, "Звіт Березень.PDF");
+        assert_eq!(ix.search("*.pdf", None, 10).len(), 1);
+        assert_eq!(ix.search("o", Some(&d.join("a").to_string_lossy()), 10).len(), 2); // one.txt, two.md
+        assert_eq!(ix.search("o", Some(&d.join("a/b").to_string_lossy()), 10).len(), 1);
+        assert!(ix.search("one", None, 10)[0].p.ends_with("a"));
+        assert_eq!(ix.search("немає такого", None, 10).len(), 0);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn trash_records() {
+        let rec = |ver: u64, path: &str| {
+            let mut b = Vec::new();
+            b.extend(ver.to_le_bytes());
+            b.extend(1234u64.to_le_bytes());
+            b.extend(((11_644_473_600_000i64 + 5000) as u64 * 10_000).to_le_bytes());
+            let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+            if ver == 2 {
+                b.extend((wide.len() as u32).to_le_bytes());
+            }
+            for c in &wide {
+                b.extend(c.to_le_bytes());
+            }
+            if ver == 1 {
+                b.resize(24 + 520, 0);
+            }
+            b
+        };
+        assert_eq!(parse_trash_info(&rec(2, "D:\\Робота\\звіт.txt")), Some(("D:\\Робота\\звіт.txt".to_string(), 1234, 5000)));
+        assert_eq!(parse_trash_info(&rec(1, "C:\\a.txt")).unwrap().0, "C:\\a.txt");
+        assert_eq!(parse_trash_info(&[0u8; 10]), None);
+
+        let root = std::env::temp_dir().join(format!("se-trash-{}", std::process::id()));
+        let bin = root.join("$Recycle.Bin").join("S-1-5-21-1");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("$IAB12.txt"), rec(2, "D:\\Робота\\звіт.txt")).unwrap();
+        fs::write(bin.join("$RAB12.txt"), b"x").unwrap();
+        fs::write(bin.join("$IZZ99"), rec(2, "D:\\gone")).unwrap(); // a record without its item is skipped
+        let list = trash_list(&[root.to_string_lossy().into_owned()]);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].n.as_str(), list[0].p.as_str(), list[0].s, list[0].d), ("звіт.txt", "D:\\Робота", 1234, false));
+        let rid = list[0].rid.clone();
+        trash_forget(&[rid.clone()]);
+        assert!(bin.join("$IAB12.txt").exists()); // the item is still there: the record stays
+        fs::remove_file(&rid).unwrap();
+        trash_forget(&[rid]);
+        assert!(!bin.join("$IAB12.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
