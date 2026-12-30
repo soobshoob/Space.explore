@@ -138,7 +138,8 @@ with sync_playwright() as p:
 
 with sync_playwright() as p:
     x = page(p)
-    ok("it says so", until(lambda: "9.10" in x.evaluate("document.querySelector('#island.show')?.textContent || ''"), 15), x.evaluate("document.querySelector('#island').textContent"))
+    # The message itself goes away after a few seconds; its text stays in the page.
+    ok("it says so", until(lambda: "9.10" in x.evaluate("document.querySelector('#island').textContent"), 15), x.evaluate("document.querySelector('#island').textContent"))
     x.screenshot(path=PICS / "3-updated.png")
     ok("the new version runs", x.evaluate(invoke, ["app_version", {}]) == f'ok "{NEW}"')
     ok("the same folders", x.evaluate(folders) == was, x.evaluate(folders))
