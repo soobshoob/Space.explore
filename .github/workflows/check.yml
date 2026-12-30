@@ -1,4 +1,4 @@
-# Runs the tests on real Windows: file operations, undo, the Recycle Bin. Publishes nothing.
+# Runs the tests on real Windows: file operations, undo, the Recycle Bin, updates. Publishes nothing.
 name: Check
 on:
   workflow_dispatch:
@@ -12,3 +12,33 @@ jobs:
       - name: Tests
         working-directory: app
         run: cargo test -- --nocapture
+  # The whole way of an update: an installed copy finds a "release" on a server of its own, downloads it, closes, is replaced and opens again.
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Two versions
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress | Select-Object -Last 2
+          $old = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          foreach ($v in $old, '9.10.0') {
+            (Get-Content app/Cargo.toml -Raw) -replace '(?m)^version = ".+?"', "version = `"$v`"" | Set-Content app/Cargo.toml -NoNewline
+            Push-Location app; cargo build --features e2e; if ($LASTEXITCODE) { exit 1 }; Pop-Location
+            New-Item -ItemType Directory -Force "out/$v" | Out-Null
+            Copy-Item app/target/debug/SpaceExplore.exe "out/$v/"
+            & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=$v" "/DSRC=..\out\$v" installer\installer.nsi; if ($LASTEXITCODE) { exit 1 }
+          }
+          "OLD=$old" >> $env:GITHUB_ENV
+      - name: Update
+        shell: pwsh
+        run: |
+          pip install playwright | Select-Object -Last 1
+          python -X utf8 tools/update-test.py $env:OLD 9.10.0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore

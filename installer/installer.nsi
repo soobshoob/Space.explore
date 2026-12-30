@@ -3,6 +3,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 !include "StrFunc.nsh"
 ${UnStrStr}
 
@@ -60,18 +61,73 @@ LangString SecDesk ${LANG_UKRAINIAN} "Ярлик на робочому стол�
 LangString NoWebView ${LANG_ENGLISH} "${APP} needs the Microsoft Edge WebView2 Runtime, and it was not found on this computer.$\r$\n$\r$\nWindows 11 has it built in. On Windows 10 install it from Microsoft (search for $\"WebView2 Runtime$\") and start ${APP} again."
 LangString NoWebView ${LANG_UKRAINIAN} "Для ${APP} потрібен Microsoft Edge WebView2 Runtime, а на цьому комп'ютері його не знайдено.$\r$\n$\r$\nУ Windows 11 він є одразу. У Windows 10 встановіть його з сайту Microsoft (пошук: $\"WebView2 Runtime$\") і запустіть ${APP} знову."
 
+; Update started by the app itself (/S /UPDATE): wait until it has closed, put the new version over it and open it again.
+; A copy that is open is asked to close and never killed: it may be copying files.
+Var UPD
 Function .onInit
   !insertmacro MUI_LANGDLL_DISPLAY
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  StrCpy $UPD 1
+  ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+    Return
+  ${EndIf}
+  StrCpy $R2 0
+  ${Do}
+    Sleep 500
+    ClearErrors
+    FileOpen $R3 "$INSTDIR\${EXE}" a
+    ${IfNot} ${Errors}
+      FileClose $R3
+      Return
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+    ; After 3 seconds and then every 10: a copy opened meanwhile (a folder, Win+E) closes when its file operations are over.
+    IntOp $R4 $R2 % 20
+    ${If} $R4 == 6
+      nsExec::Exec '"$INSTDIR\${EXE}" --quit'
+      Pop $R5
+    ${EndIf}
+  ${LoopUntil} $R2 >= 240
+  ; Two minutes and still open: nothing is changed.
+  Exec '"$INSTDIR\${EXE}"'
+  Quit
 FunctionEnd
 
 Section "$(SecApp)" SEC_APP
   SectionIn RO
-  ; A running copy would keep the file locked.
-  nsExec::Exec 'taskkill /F /IM ${EXE}'
-  nsExec::Exec 'taskkill /F /IM SpaceExplore_*'   ; development copies; the pattern must not match this setup file
-  Sleep 400
   SetOutPath "$INSTDIR"
-  File "${SRC}\${EXE}"
+  ${If} $UPD == 1
+    ; The app may have been opened again just now; then it is asked to close once more.
+    StrCpy $R2 0
+    SetOverwrite try
+    ${Do}
+      ClearErrors
+      File "${SRC}\${EXE}"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      nsExec::Exec '"$INSTDIR\${EXE}" --quit'
+      Pop $R5
+      Sleep 1000
+      IntOp $R2 $R2 + 1
+      ${If} $R2 >= 60
+        Exec '"$INSTDIR\${EXE}"'
+        Quit
+      ${EndIf}
+    ${Loop}
+    SetOverwrite on
+  ${Else}
+    ; A running copy would keep the file locked.
+    nsExec::Exec 'taskkill /F /IM ${EXE}'
+    nsExec::Exec 'taskkill /F /IM SpaceExplore_*'   ; development copies; the pattern must not match this setup file
+    Sleep 400
+    File "${SRC}\${EXE}"
+  ${EndIf}
   File "..\LICENSE.md"
   File "..\LICENSE.uk.md"
   File "..\THIRD-PARTY-LICENSES.txt"
@@ -144,6 +200,7 @@ Section "Uninstall"
   Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  RMDir /r "$LOCALAPPDATA\SpaceExplore-update"
   DeleteRegKey HKCU "${UNKEY}"
   ; Settings in %LocalAppData%\SpaceExplore are left in place.
 SectionEnd

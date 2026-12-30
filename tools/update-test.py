@@ -1,0 +1,159 @@
+"""End-to-end check of updates on real Windows; run by .github/workflows/check.yml.
+Usage: python update-test.py <old version> <new version>   (installers built with the feature "e2e" are in ../installer)"""
+import hashlib, http.server, json, os, pathlib, subprocess, sys, threading, time, winreg
+from playwright.sync_api import sync_playwright
+
+OLD, NEW = sys.argv[1:3]
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SETUP = {v: ROOT / "installer" / f"SpaceExplore-{v}-setup.exe" for v in (OLD, NEW)}
+LOCAL = pathlib.Path(os.environ["LOCALAPPDATA"])
+APPDIR = pathlib.Path(r"C:\Test Space\SpaceExplore")          # not the usual folder, with a space
+EXE, FOLDER = APPDIR / "SpaceExplore.exe", LOCAL / "SpaceExplore-update"
+STATE = LOCAL / "SpaceExplore" / "state.json"
+PICS = ROOT / "pictures"; PICS.mkdir(exist_ok=True)
+PORT = 8765
+server = {"bad": False, "asked": 0}
+body = SETUP[NEW].read_bytes()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/latest":
+            server["asked"] += 1
+            name = SETUP[NEW].name
+            sha = "0" * 64 if server["bad"] else hashlib.sha256(body).hexdigest()
+            data = json.dumps({"tag_name": "v" + NEW, "assets": [{"name": name, "size": len(body), "digest": "sha256:" + sha, "browser_download_url": f"http://127.0.0.1:{PORT}/v{NEW}/{name}"}]}).encode()
+        else:
+            data = body
+        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever, daemon=True).start()
+os.environ["SPACE_EXPLORE_TEST_SERVER"] = f"http://127.0.0.1:{PORT}"
+os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=9222"
+
+
+def ok(what, good, more=""):
+    print(("PASS " if good else "FAIL ") + what, more, flush=True)
+    if not good:
+        sys.exit(1)
+
+
+def until(f, sec):
+    end = time.time() + sec
+    while time.time() < end:
+        try:
+            r = f()
+            if r:
+                return r
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return None
+
+
+def pid():
+    out = subprocess.run(["tasklist", "/fi", "imagename eq SpaceExplore.exe", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+    return [int(x.split('","')[1]) for x in out.splitlines() if x.startswith('"SpaceExplore.exe"')]
+
+
+def installed():
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SpaceExplore") as k:
+        return winreg.QueryValueEx(k, "DisplayVersion")[0]
+
+
+def page(p):
+    def connect():
+        b = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
+        for x in b.contexts[0].pages:
+            if x.evaluate("!!(window.__gc && document.querySelector('.r'))"):
+                return x
+    x = until(connect, 60)
+    ok("the app is open", x)
+    return x
+
+
+sha = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()
+bar = "(()=>{const e=document.querySelector('#upd:not([inert])');return e?e.innerText.replace(/\\s+/g,' '):''})()"
+folders = "__gc.S.panels.map(p=>p.tabs[p.ti].path).join('|')"
+invoke = "([c,a])=>window.__TAURI__.core.invoke(c,a).then(r=>'ok '+JSON.stringify(r),e=>'err '+e)"
+
+subprocess.run([str(SETUP[OLD]), "/S", f"/D={APPDIR}"], check=True)
+ok("installed", EXE.exists() and installed() == OLD)
+subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SpaceExplore", "/d", f'"{EXE}" --hidden', "/f"], check=True, capture_output=True)
+
+with sync_playwright() as p:
+    x = page(p)
+    ok("the notice comes by itself", until(lambda: "9.10" in x.evaluate(bar), 30), x.evaluate(bar))
+    x.screenshot(path=PICS / "1-offer.png")
+    x.evaluate("__gc.go(0, 'C:\\\\Windows\\\\Fonts')"); x.evaluate("__gc.go(1, 'C:\\\\Users\\\\Public')"); time.sleep(1)
+    was = x.evaluate(folders)
+
+    server["bad"] = True
+    x.click("#upd .pill.on")
+    ok("a damaged file is refused", until(lambda: x.locator("#upd button").count() == 3, 60), x.evaluate(bar))
+    ok("and deleted", not FOLDER.exists()); ok("the app is untouched", installed() == OLD and len(pid()) == 1)
+    x.screenshot(path=PICS / "2-failed.png")
+    server["bad"] = False
+
+    # A long copy: neither the button nor the installer may close the app before it is over.
+    src, dst = pathlib.Path(r"C:\big"), pathlib.Path(r"C:\big2"); src.mkdir(); dst.mkdir()
+    for i in range(6):
+        subprocess.run(["fsutil", "file", "createnew", str(src / f"{i}.bin"), str(3 << 30)], check=True, capture_output=True)
+    x.evaluate("""()=>{ window.__done = ''; __gc.go(0, 'C:\\\\big').then(()=>new Promise(r=>setTimeout(r,800))).then(()=>{ window.__done = 'run';
+        return window.__TAURI__.core.invoke('file_op', { id: 77, ops: [0,1,2,3,4,5].map(i=>({kind:'copy',src:`C:\\\\big\\\\${i}.bin`,dst:'C:\\\\big2',name:'',replace:false})), recycle: false, merged: [] }) }).then(()=>{ window.__done = 'over'; }, e=>{ window.__done = 'error ' + e; }); }""")
+    until(lambda: x.evaluate("window.__done") == "run", 10); time.sleep(0.3)
+    ans = x.evaluate(invoke, ["update_apply", {}])
+    subprocess.run([str(EXE), "--quit"], timeout=30); time.sleep(0.5)
+    state = x.evaluate("window.__done")
+    ok("while copying it does not close", ans == "err busy" and len(pid()) == 1, f"{ans}, copy: {state}")
+    ok("the copy was really under way", state == "run")
+    ok("the copy ends well", until(lambda: x.evaluate("window.__done") == "over", 300) and all((dst / f"{i}.bin").stat().st_size == 3 << 30 for i in range(6)), x.evaluate("window.__done"))
+    x.evaluate("__gc.go(0, 'C:\\\\Windows\\\\Fonts')"); time.sleep(1)
+    ok("folders are set", x.evaluate(folders) == was, was)
+
+    before = pid()
+    x.click("#upd .pill.on")
+    ok("replaced and opened again", until(lambda: installed() == NEW and pid() and pid() != before, 90), str(pid()))
+
+with sync_playwright() as p:
+    x = page(p)
+    ok("it says so", until(lambda: "9.10" in x.evaluate("document.querySelector('#island.show')?.textContent || ''"), 15), x.evaluate("document.querySelector('#island').textContent"))
+    x.screenshot(path=PICS / "3-updated.png")
+    ok("the new version runs", x.evaluate(invoke, ["app_version", {}]) == f'ok "{NEW}"')
+    ok("the same folders", x.evaluate(folders) == was, x.evaluate(folders))
+    ok("the installer is deleted", until(lambda: not FOLDER.exists(), 100))
+    time.sleep(6); ok("no notice any more", x.evaluate(bar) == "")
+run = subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SpaceExplore"], capture_output=True, text=True).stdout
+ok("start with Windows is kept", "--hidden" in run)
+
+# The app was opened again while the installer waited: it is asked to close, not killed.
+before = pid()
+subprocess.run([str(SETUP[OLD]), "/S", "/UPDATE"], timeout=120)
+ok("an open copy closes when asked", installed() == OLD and until(lambda: pid() and pid() != before, 20), str(pid()))
+
+# Something keeps the file for good: after two minutes nothing is changed and the app is open.
+import ctypes
+subprocess.run([str(EXE), "--quit"]); ok("it closes on request", until(lambda: not pid(), 20))
+k = ctypes.windll.kernel32; k.CreateFileW.restype = ctypes.c_void_p
+held = k.CreateFileW(str(EXE), 0x80000000, 1, None, 3, 0, None)
+h, t = sha(EXE), time.time()
+subprocess.run([str(SETUP[NEW]), "/S", "/UPDATE"], timeout=300)
+ok("after two minutes it gives up", 115 < time.time() - t < 200 and sha(EXE) == h and installed() == OLD, f"{time.time() - t:.0f} s")
+ok("and opens the app", until(pid, 20))
+k.CloseHandle(ctypes.c_void_p(held))
+
+subprocess.run([str(EXE), "--quit"]); until(lambda: not pid(), 20)
+# A copy from the archive may only open the page.
+sub = pathlib.Path(r"C:\portable"); sub.mkdir(); (sub / "SpaceExplore.exe").write_bytes(EXE.read_bytes())
+st = json.loads(STATE.read_text("utf-8")); st["upd"] = {}; STATE.write_text(json.dumps(st), "utf-8")
+subprocess.Popen([str(sub / "SpaceExplore.exe")])
+with sync_playwright() as p:
+    x = page(p)
+    ok("a portable copy tells about it too", until(lambda: "9.10" in x.evaluate(bar), 30), x.evaluate(bar))
+    ok("but does not install", x.evaluate(invoke, ["update_load", {}]) == "err portable")
+    ok("and nothing was downloaded", not FOLDER.exists())
+print("ALL PASSED")

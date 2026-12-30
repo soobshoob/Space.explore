@@ -4,6 +4,7 @@
 
 mod core;
 mod shell;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -480,64 +481,46 @@ fn set_lang(en: bool) {
 fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
-// ───── updates from the project's GitHub releases ─────
-const RELEASES_API: &str = "https://api.github.com/repos/soobshoob/space.explore/releases/latest";
-const RELEASES_FILES: &str = "https://github.com/soobshoob/space.explore/releases/download/";
-
+// ───── updates from the project's GitHub releases, see update.rs ─────
 #[derive(serde::Serialize)]
 struct Update {
-    latest: String,
-    url: String,
+    version: String,
     newer: bool,
-    installed: bool,
-}
-/// curl.exe is part of Windows 10 and 11; it is run without a console window.
-fn curl(args: &[&str]) -> R<Vec<u8>> {
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("curl.exe").args(args).creation_flags(0x0800_0000).output().map_err(e)?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-fn version_parts(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 #[tauri::command]
 async fn update_check() -> R<Update> {
+    blocking(|| update::latest().map(|r| Update { newer: update::newer(&r.version, update::NOW), version: r.version })).await
+}
+/// Only the copy put in place by the installer can be updated by it.
+#[tauri::command]
+async fn update_load() -> R<String> {
+    if !shell::is_installed() {
+        return Err("portable".into());
+    }
+    blocking(update::load).await
+}
+#[tauri::command]
+fn update_progress() -> u64 {
+    update::progress()
+}
+#[tauri::command]
+async fn update_forget() -> R<()> {
     blocking(|| {
-        let body = curl(&["-s", "-L", "--max-time", "15", "-H", "User-Agent: SpaceExplore", "-H", "Accept: application/vnd.github+json", RELEASES_API])?;
-        let json: serde_json::Value = serde_json::from_slice(&body).map_err(e)?;
-        let latest = json["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
-        if latest.is_empty() {
-            return Err(shell::tr("на GitHub ще немає випусків", "there are no releases on GitHub yet").to_string());
-        }
-        let url = json["assets"]
-            .as_array()
-            .and_then(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str()).find(|u| u.ends_with("-setup.exe") && u.starts_with(RELEASES_FILES)))
-            .unwrap_or("")
-            .to_string();
-        Ok(Update { newer: version_parts(&latest) > version_parts(env!("CARGO_PKG_VERSION")), latest, url, installed: shell::is_installed() })
+        update::forget();
+        Ok(())
     })
     .await
 }
-/// Downloads the installer of the latest release and runs it silently; it closes this copy, replaces it and starts the new one.
+/// Hands over to the installer and closes the app. While files are being copied, moved or deleted it refuses.
 #[tauri::command]
-async fn update_install(url: String) -> R<()> {
-    if !url.starts_with(RELEASES_FILES) || !url.ends_with("-setup.exe") {
-        return Err("unexpected address".into());
+fn update_apply(app: AppHandle) -> R<()> {
+    let ops = OPS.lock().unwrap();
+    if !ops.is_empty() {
+        return Err("busy".into());
     }
-    blocking(move || {
-        let file = std::env::temp_dir().join("SpaceExplore-update-setup.exe");
-        let target = file.to_string_lossy().into_owned();
-        curl(&["-s", "-L", "--fail", "--max-time", "300", "-o", &target, &url])?;
-        if std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) < 500_000 {
-            return Err(shell::tr("файл оновлення не завантажився", "the update file did not download").to_string());
-        }
-        std::process::Command::new(&file).arg("/S").spawn().map(|_| ()).map_err(e)
-    })
-    .await
+    update::apply()?;
+    app.exit(0);
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -604,11 +587,15 @@ fn desk_pin(paths: Vec<String>) -> R<()> {
 struct About {
     version: &'static str,
     installed: bool,
+    /// A build for trying things out (SpaceExplore_0.6.0.exe, a debug build): it does not look for updates by itself.
+    trial: bool,
     path: String,
 }
 #[tauri::command]
 fn app_about() -> About {
+    let name = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())).unwrap_or_default();
     About {
+        trial: (cfg!(debug_assertions) && !cfg!(feature = "e2e")) || name.starts_with("spaceexplore_"),
         version: env!("CARGO_PKG_VERSION"),
         installed: shell::is_installed(),
         path: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -619,9 +606,11 @@ fn main() {
     shell::replace_older();
     let args: Vec<String> = std::env::args().collect();
     // Only one copy runs: a later launch passes its command line to it and ends here.
-    if !shell::claim_single(&args) {
+    // The installer starts the app with --quit to ask a running copy to close; without one there is nothing to do.
+    if !shell::claim_single(&args) || args.iter().any(|a| a == "--quit") {
         return;
     }
+    std::thread::spawn(update::clean);
     shell::migrate_old_name();
     // The browser data folder of the builds made under the earlier name is no longer used.
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
@@ -645,7 +634,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_install, desk_can_pin, desk_pin, shell_verb, drag_out
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -664,6 +653,13 @@ fn main() {
             let later = app.handle().clone();
             shell::serve_single(move |argv| {
                 if shell::probe_hit(&argv) {
+                    return;
+                }
+                // The installer asks to close for an update; it asks again until the file operations are over.
+                if argv.iter().any(|a| a == "--quit") {
+                    if OPS.lock().unwrap().is_empty() {
+                        later.exit(0);
+                    }
                     return;
                 }
                 let shown = later.clone();

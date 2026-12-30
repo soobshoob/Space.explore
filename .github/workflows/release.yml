@@ -1,8 +1,13 @@
 # Builds Space.explore on Windows, packs the installer and publishes a release.
-# Started by hand: Actions → Release → Run workflow.
+# Started by hand: Actions → Release → Run workflow. With "publish" switched off everything is built and nothing is published.
 name: Release
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release
+        type: boolean
+        default: true
 permissions:
   contents: write
 jobs:
@@ -15,10 +20,12 @@ jobs:
         shell: pwsh
         run: |
           $v = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if (-not (Select-String -Path app/tauri.conf.json -SimpleMatch "`"$v`"")) { throw "tauri.conf.json has another version than Cargo.toml ($v)" }
+          foreach ($f in 'LICENSE.md', 'LICENSE.uk.md', 'THIRD-PARTY-LICENSES.txt') { if (-not (Test-Path $f)) { throw "$f is missing" } }
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Build
         working-directory: app
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Pack
         shell: pwsh
         run: |
@@ -32,10 +39,13 @@ jobs:
           & $mk "/DVERSION=${{ steps.v.outputs.version }}" installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Compress-Archive -Path dist\* -DestinationPath "SpaceExplore-${{ steps.v.outputs.version }}-portable.zip"
+          Get-ChildItem dist, installer/*.exe, *.zip | Format-Table Name, Length
+      # The app looks for the installer under exactly this name: see app/src/update.rs.
       - name: Publish
+        if: inputs.publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.v.outputs.version }}"
-          gh release create "v$v" "installer/SpaceExplore-$v-setup.exe" "SpaceExplore-$v-portable.zip" --title "Space.explore $v" --notes "Installer: SpaceExplore-$v-setup.exe. No administrator rights needed; Windows may warn about an unknown publisher because the file is not signed. Portable: unpack the zip into one folder."
+          gh release create "v$v" "installer/SpaceExplore-$v-setup.exe" "SpaceExplore-$v-portable.zip" --target "$env:GITHUB_SHA" --title "Space.explore $v" --notes "Installer: SpaceExplore-$v-setup.exe. No administrator rights needed; Windows may warn about an unknown publisher because the file is not signed. Portable: unpack the zip into one folder. Terms: LICENSE.md, LICENSE.uk.md."
