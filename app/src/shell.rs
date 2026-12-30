@@ -1527,6 +1527,27 @@ mod tests {
             std::fs::write(&f, "x").unwrap();
             ops.push(op("delete", &f, &root, ""));
         }
+        // What goes to the bin besides plain files: one kind at a time, to see which one Windows refuses.
+        for (what, dir) in [("junction", root.join("k1")), ("read-only", root.join("k2")), ("long path", root.join("k3"))] {
+            std::fs::create_dir_all(&dir).unwrap();
+            match what {
+                "junction" => { std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(dir.join("l")).arg(&keep).output().unwrap(); }
+                "read-only" => {
+                    std::fs::write(dir.join("r.txt"), "x").unwrap();
+                    let mut p = std::fs::metadata(dir.join("r.txt")).unwrap().permissions();
+                    p.set_readonly(true);
+                    std::fs::set_permissions(dir.join("r.txt"), p).unwrap();
+                }
+                _ => {
+                    let mut d = dir.clone();
+                    for _ in 0..4 { d.push("a".repeat(40)); }
+                    std::fs::create_dir_all(&d).unwrap();
+                    std::fs::write(d.join("1234.txt"), "x").unwrap();
+                }
+            }
+            let r = go(&[op("delete", &dir, &root, "")], true);
+            println!("to the bin, {what}: {:?} {:?} gone {}", r.failed.iter().map(|f| f.why.clone()).collect::<Vec<_>>(), r.no_bin, !dir.exists());
+        }
         let r = go(&ops, true);
         assert!(r.failed.is_empty() && r.no_bin.is_none(), "{:?} {:?}", r.failed.iter().map(|f| (&f.path, &f.why)).take(5).collect::<Vec<_>>(), r.no_bin);
         let parts = std::sync::atomic::AtomicUsize::new(0);
