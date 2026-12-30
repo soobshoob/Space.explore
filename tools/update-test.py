@@ -72,6 +72,14 @@ def page(p):
             if x.evaluate("!!(window.__gc && document.querySelector('.r'))"):
                 return x
     x = until(connect, 60)
+    if not x:
+        for c in ('tasklist | findstr /i "Space webview2"', 'netstat -ano | findstr 9222', 'curl -s http://127.0.0.1:9222/json', 'wmic process where "name=\'msedgewebview2.exe\'" get commandline', f'type "{STATE}"'):
+            print(">", c, "\n", subprocess.run(c, shell=True, capture_output=True, text=True, errors="replace").stdout[:1500], flush=True)
+        subprocess.run(["powershell", "-c", f"Add-Type -A System.Windows.Forms,System.Drawing; $b=New-Object Drawing.Bitmap 1280,900; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('{PICS}\\desktop.png')"])
+        try:
+            connect()
+        except Exception as e:
+            print(repr(e)[:800])
     ok("the app is open", x)
     return x
 
