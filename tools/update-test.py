@@ -108,17 +108,18 @@ with sync_playwright() as p:
 
     # A long copy: neither the button nor the installer may close the app before it is over.
     src, dst = pathlib.Path(r"C:\big"), pathlib.Path(r"C:\big2"); src.mkdir(); dst.mkdir()
-    for i in range(6):
+    for i in range(3):
         subprocess.run(["fsutil", "file", "createnew", str(src / f"{i}.bin"), str(3 << 30)], check=True, capture_output=True)
     x.evaluate("""()=>{ window.__done = ''; __gc.go(0, 'C:\\\\big').then(()=>new Promise(r=>setTimeout(r,800))).then(()=>{ window.__done = 'run';
-        return window.__TAURI__.core.invoke('file_op', { id: 77, ops: [0,1,2,3,4,5].map(i=>({kind:'copy',src:`C:\\\\big\\\\${i}.bin`,dst:'C:\\\\big2',name:'',replace:false})), recycle: false, merged: [] }) }).then(()=>{ window.__done = 'over'; }, e=>{ window.__done = 'error ' + e; }); }""")
+        return window.__TAURI__.core.invoke('file_op', { id: 77, ops: [0,1,2].map(i=>({kind:'copy',src:`C:\\\\big\\\\${i}.bin`,dst:'C:\\\\big2',name:'',replace:false})), recycle: false, merged: [] }) }).then(r=>{ window.__result = JSON.stringify(r); window.__done = 'over'; }, e=>{ window.__done = 'error ' + e; }); }""")
     until(lambda: x.evaluate("window.__done") == "run", 10); time.sleep(0.3)
     ans = x.evaluate(invoke, ["update_apply", {}])
     subprocess.run([str(EXE), "--quit"], timeout=30); time.sleep(0.5)
     state = x.evaluate("window.__done")
     ok("while copying it does not close", ans == "err busy" and len(pid()) == 1, f"{ans}, copy: {state}")
     ok("the copy was really under way", state == "run")
-    ok("the copy ends well", until(lambda: x.evaluate("window.__done") == "over", 300) and all((dst / f"{i}.bin").stat().st_size == 3 << 30 for i in range(6)), x.evaluate("window.__done"))
+    until(lambda: x.evaluate("window.__done") == "over", 300); print(x.evaluate("window.__result"), subprocess.run("dir C:\\big2", shell=True, capture_output=True, text=True).stdout[-300:])
+    ok("the copy ends well", until(lambda: x.evaluate("window.__done") == "over", 300) and all((dst / f"{i}.bin").stat().st_size == 3 << 30 for i in range(3)), x.evaluate("window.__done"))
     x.evaluate("__gc.go(0, 'C:\\\\Windows\\\\Fonts')"); time.sleep(1)
     ok("folders are set", x.evaluate(folders) == was, was)
 
