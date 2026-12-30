@@ -214,7 +214,7 @@ body.still *,body.still *:before,body.still *:after{animation-duration:.001s!imp
 #top .logo,#top .tl>*,#top .tr>*{flex:none}
 @media (max-width:1280px){#pal kbd{display:none}}
 @media (max-width:1040px){#top{grid-template-columns:auto 1fr auto}#top .tl{overflow:visible}#pal{justify-self:end}#pal{min-width:0;padding:0 11px}#pal span,#pal kbd{display:none}#fk b{display:none}#fk{gap:4px}#fk button{padding:0 6px}}
-@media (max-width:640px){#top .tl [data-menu]{padding:6px 7px}.c-t{display:none}}
+@media (max-width:800px){#top .tl [data-menu]{padding:6px 7px}#an .anh small:not(#anbusy){display:none}}@media (max-width:640px){.c-t{display:none}}
 @media (max-width:600px){#pal{display:none}#top{grid-template-columns:1fr auto;gap:2px}#top .tl{overflow:hidden}#top .wc{width:32px}}
 
 /* ───── command search in the Space.pdf style ───── */
