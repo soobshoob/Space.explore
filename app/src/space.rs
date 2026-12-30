@@ -104,6 +104,7 @@ pub fn open(root: &str, fresh: bool) -> R<Summary> {
         }
     }
     SEEN.store(0, Relaxed);
+    core::STOP.store(false, Relaxed);
     let index = core::INDEX.read().unwrap().clone();
     let ready = if fresh || !is_drive(root) { None } else { index.and_then(|ix| Tree::from_index(&ix, root)) };
     let t = match ready {
@@ -111,6 +112,9 @@ pub fn open(root: &str, fresh: bool) -> R<Summary> {
         None => {
             let _urgent = core::Urgent::new();
             let ix = core::Index::build(&[root.to_string()], true, &SEEN);
+            if core::STOP.load(Relaxed) {
+                return Err("stopped".into());
+            }
             Tree::from_index(&ix, root).ok_or_else(|| tr("немає доступу", "access denied").to_string())?
         }
     };
@@ -410,6 +414,7 @@ pub fn exact(owner: isize, roots: &[String]) -> R<Vec<String>> {
     let mut args = vec!["scan"];
     args.extend(&drives);
     elevated(owner, &args, |pipe| {
+        core::STOP.store(true, Relaxed); // the ordinary walk is of no use any more
         let mut done = Vec::new();
         for d in &drives {
             loop {
@@ -599,17 +604,6 @@ mod tests {
         assert_eq!(t.size_of(&root.join("sub").join("Довга назва теки").to_string_lossy()), 3_000_000u64.div_ceil(4096) * 4096);
         let all = t.size_of(&root.to_string_lossy());
         assert!((3_002_368 + 53_248 + 300 * 8192..3_002_368 + 53_248 + 300 * 8192 + 200_000).contains(&all), "a hard link counts once: {all}");
-        let time = std::time::Instant::now();
-        let ix = core::Index::build(&[format!("{drive}\\")], true, &SEEN);
-        let walk = time.elapsed();
-        let time = std::time::Instant::now();
-        let w = Tree::from_index(&ix, &format!("{drive}\\")).unwrap();
-        println!("walk: {} files in {walk:?}, the tree from the index {:?}, {} GB", w.count(), time.elapsed(), w.used() / GB);
-        assert!(w.count() > 1000);
-        let time = std::time::Instant::now();
-        let v = w.view(0, 350);
-        println!("map in {:?}, lists in {:?}", time.elapsed(), { let t = std::time::Instant::now(); w.lists(0); w.types(0); t.elapsed() });
-        assert!(v.map.c.len() > 2);
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
@@ -672,6 +666,10 @@ mod tests {
         let s = open("C:\\", true).unwrap();
         println!("C: {} files, {} GB of {}, hidden {} GB, clean {} MB, move {} GB, system {} GB in {:.1} s", s.files, (s.total - s.free) / GB, s.total / GB, s.hidden / GB, s.clean >> 20, s.moves / GB, s.system / GB, s.secs);
         assert!(s.system > GB && s.files > 1000);
+        let time = std::time::Instant::now();
+        let v = with("C:\\", |t| t.view(0, 340)).unwrap();
+        println!("map in {:?}, lists and types in {:?}", time.elapsed(), { let t = std::time::Instant::now(); with("C:\\", |x| (x.lists(0), x.types(0))).unwrap(); t.elapsed() });
+        assert!(v.map.c.len() > 2);
         let a = shell::with_com(|| advice("C:\\")).unwrap();
         for x in &a.items {
             println!("advice {} {} {} MB {} {}", x.group, x.id, x.s >> 20, x.path, if x.admin { "admin" } else { "" });

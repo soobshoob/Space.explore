@@ -24,7 +24,7 @@
 
 Це персональна програма: її розробку виконував ШІ. Користуватися й переробляти можна безкоштовно, продавати не можна. Навіщо так — у [ліцензії](LICENSE.uk.md). Код відкритий для перегляду й змін (source available).
 
-**Стан:** версія 0.6.0, рання. Операції з файлами, кошик і оновлення перевіряються тестами на справжній Windows; решту інтерфейсу — у браузері.
+**Стан:** версія 0.7.0, рання. Операції з файлами, кошик і оновлення перевіряються тестами на справжній Windows; решту інтерфейсу — у браузері.
 
 ### Встановлення
 
@@ -57,6 +57,7 @@
 | | |
 |---|---|
 | **Панелі** | Дві панелі, вкладки, історія, обране, вісім виглядів папки з ескізами (від величезних значків до таблиці), сортування; кожна папка памʼятає свій вигляд і сортування, папки з фото відкриваються великими значками. У вузькому вікні — одна панель, друга виїжджає зі стрілки на межі. |
+| **Аналіз диска** | Карта місця на диску: що можна очистити, що перенести на інший диск, що краще не чіпати; найбільші папки й файли, типи файлів, поради з кнопками. З правами адміністратора розміри точні; без них розрахунок теж працює, але системні папки приблизні |
 | **Бічна панель** | Обране, місця, диски, недавні папки й файли. Розділи можна переставляти й ховати. |
 | **Файли** | Копіювання, переміщення, видалення й перейменування механізмом Windows, але без його вікон: перебіг, запит у разі збігу імен і помилки показує саме вікно програми. |
 | **Пошук** | Ctrl Shift P: команди, перехід за шляхом, файли. `f ім'я` — у поточній папці, `fa ім'я` — на всьому комп'ютері за індексом імен у пам'яті. |
@@ -100,7 +101,7 @@ The logic and keys of Total Commander, the look of the Space family (next to [Sp
 
 This is a personal program: AI did the development. Using and reshaping it is free of charge, selling it is not allowed. The reasons are in the [license](LICENSE.md). The project is source available.
 
-**Status:** version 0.6.0, early. File operations, the Recycle Bin and updates are tested on real Windows; the rest of the interface in a browser.
+**Status:** version 0.7.0, early. File operations, the Recycle Bin and updates are tested on real Windows; the rest of the interface in a browser.
 
 ### Install
 
@@ -133,6 +134,7 @@ F1 lists all keys. Settings are kept in `%LocalAppData%\SpaceExplore\state.json`
 | | |
 |---|---|
 | **Panels** | Two panels, tabs, history, favorites, eight folder views with thumbnails (from extra large icons to details), sorting; each folder remembers its own view and sorting, photo folders open with large icons. In a narrow window one panel shows and the other slides in from the edge arrow. |
+| **Drive analysis** | A map of the space on a drive: what can be cleaned, what can be moved to another drive, what is better left alone; the largest folders and files, kinds of files, advice with buttons. With administrator rights the sizes are exact; without them it works too, but system folders are approximate |
 | **Sidebar** | Favorites, places, drives, recent folders and files. Sections can be reordered and hidden. |
 | **Files** | Copy, move, delete and rename through the Windows mechanism, without its windows: progress, the question about same-named files and failures are shown inside the app. |
 | **Search** | Ctrl Shift P: commands, go to path, files. `f name` searches the current folder, `fa name` the whole computer through an in-memory name index. |

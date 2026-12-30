@@ -115,6 +115,16 @@ with sync_playwright() as p:
     x.screenshot(path=PICS / "2-failed.png")
     server["bad"] = False
 
+    # Analysis of a drive: the ordinary one, and the helper with administrator rights (the runner has them, so Windows does not ask).
+    x.evaluate("__gc.S.cfg.scanAdmin = 'no'"); x.evaluate("()=>{ __gc.analysis('C:\\\\') }")
+    ok("the helper reads the file table", until(lambda: x.evaluate(invoke, ["usage_exact", {"roots": ["C:\\"]}]).startswith('ok ["C'), 5), "")
+    t = time.time(); r = x.evaluate(invoke, ["usage_open", {"root": "C:\\", "fresh": False}]); ok("its numbers are exact", '"exact":true' in r, r[:200])
+    x.evaluate("()=>{ __gc.anClose(); __gc.analysis('C:\\\\') }"); ok("the map is drawn", until(lambda: x.evaluate("document.querySelectorAll('#tm [data-t]').length") > 30, 60), str(x.evaluate("document.querySelectorAll('#tm [data-t]').length")))
+    until(lambda: x.evaluate("!!document.querySelector('.anb .rw')"), 60); x.screenshot(path=PICS / "4-analysis.png"); print(x.evaluate("document.querySelector('.anb').innerText")[:900])
+    old = pathlib.Path(r"C:\Windows\Temp\space-old"); old.mkdir(exist_ok=True); (old / "a.bin").write_bytes(b"x" * 9_000_000)
+    r = x.evaluate(invoke, ["usage_clean", {"id": 78, "root": "C:\\", "ids": ["wintemp", "windumps"], "size": 1}]); ok("cleaning with rights answers and keeps what is new", r.startswith("ok") and '"refused":false' in r and (old / "a.bin").exists(), r)
+    ok("no helper stays behind", until(lambda: len(pid()) == 1, 15), str(pid())); x.evaluate("__gc.anClose()")
+
     # A long copy: neither the button nor the installer may close the app before it is over.
     src, dst = pathlib.Path(r"C:\big"), pathlib.Path(r"C:\big2"); src.mkdir(); dst.mkdir()
     for i in range(3):

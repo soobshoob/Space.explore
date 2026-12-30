@@ -313,6 +313,8 @@ fn units(path: impl FnOnce() -> PathBuf, a: u32, size: u64) -> u32 {
 pub static INDEX: std::sync::RwLock<Option<std::sync::Arc<Index>>> = std::sync::RwLock::new(None);
 pub static INDEX_BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static INDEX_SEEN: AtomicU64 = AtomicU64::new(0);
+/// Stops the urgent walk under way: a faster way has been found.
+pub static STOP: AtomicBool = AtomicBool::new(false);
 const SKIP_DIRS: [&str; 5] = ["$recycle.bin", "system volume information", "winsxs", "$windows.~bt", "$windows.~ws"];
 
 impl Index {
@@ -336,6 +338,9 @@ impl Index {
                     sc.spawn(|| {
                         let mut out = Vec::new();
                         loop {
+                            if urgent && STOP.load(Ordering::Relaxed) {
+                                return out;
+                            }
                             while !urgent && FOREGROUND.load(Ordering::Relaxed) > 0 {
                                 std::thread::sleep(std::time::Duration::from_millis(15));
                             }

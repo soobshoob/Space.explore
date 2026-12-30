@@ -85,6 +85,32 @@ const api = (() => {
       update_forget: () => { log.push(['update_forget']); }, update_apply: () => { log.push(['update_apply']); if (U.busy) { U.busy--; throw 'busy'; } } }))(window.__upd = { version: '9.10.0', newer: false, net: false, bad: false, busy: 0, slow: 60, got: 0 }),
     app_about: () => ({ version: '0.6.0', installed: true, trial: false, path: 'C:\\Apps\\SpaceExplore\\SpaceExplore.exe' }),
     fm_test: () => ['reg_dir', 'reg_drive', 'reg_wine', 'open_folder', 'explorer_path', 'reveal', 'explorer_select', 'new_window'].map((id, i) => ({ id, ok: i !== 6, detail: i < 3 ? 'spaceexplore → "C:\\Apps\\SpaceExplore.exe" "%1"' : '' })),
+    // A made-up drive for the analysis.
+    ...(() => {
+      const G = 1 << 30, N = (n, s, k, c) => ({ n, s, k: k === 'o' ? '' : k || '', c }); const T1 = N('C:',305,'o',[
+ N('Users › olexa',161,'o',[N('Virtual Machines',38,'m',[N('Windows 10.vmdk',24,'m'),N('Ubuntu.vmdk',11,'m'),N('знімки',3,'m')]),N('Downloads',30,'m',[N('_temp_matlab_R2026b_Windows',11,'m'),N('SOLIDWORKS Downloads',9,'m'),N('vmware',4,'m'),N('SimulIDE',1.5,'m'),N('інше',4.5,'m')]),
+  N('AppData › Local',49,'o',[N('Programs',12),N('Packages',11),N('Temp',6.8,'c'),N('Google',6),N('Кеш розробки',4.6,'c'),N('Кеш браузерів',3.9,'c'),N('інше',3.5),N('CrashDumps',1.2,'c')]),
+  N('Documents',18),N('Videos',14,'m'),N('Pictures',8),N('Desktop',4)]),
+ N('Program Files',62,'o',[N('MATLAB',24),N('SOLIDWORKS',17),N('Adobe',9),N('Microsoft Office',6),N('інше',6)]),
+ N('Windows',34.3,'s',[N('WinSxS',12,'s'),N('System32',9,'s'),N('Кеш оновлень',5.1,'c'),N('Installer',5,'s'),N('інше',3.2,'s')]),
+ N('Системні файли',19.7,'s',[N('hiberfil.sys',12.7,'s'),N('pagefile.sys',7,'s')]),
+ N('Program Files (x86)',18,'o',[N('Microsoft',7),N('Autodesk',6),N('інше',5)]),
+ N('ProgramData',10)]);
+      const all = []; (function walk(t, up) { t.id = all.length; t.up = up; all.push(t); (t.c || []).forEach(x => walk(x, t)); })(T1, null);
+      const out = (t, k = '') => { k = t.k || k; return { id: t.id, n: t.n, s: Math.round(t.s * G), f: t.gone ? 0 : Math.round(t.s * 4200), d: !!t.c || !/\./.test(t.n), k, ...(t.c ? { c: t.c.filter(x => x.s > 0).map(x => out(x, k)) } : {}) }; };
+      const at = i => all[i] || T1, path = t => { const p = []; for (; t.up; t = t.up) p.unshift(...t.n.split(' › ')); return 'C:\\' + p.join('\\'); }, cut = (t, n) => { const d = t.s - n; for (let x = t; x; x = x.up) x.s -= d; };
+      const U = window.__an = { exact: false, refuse: false, slow: 0, freed: 0 }, by = n => all.find(t => t.n === n), wait = () => new Promise(r => setTimeout(r, U.slow));
+      return {
+        usage_open: async ({ root }) => { log.push(['usage_open', root]); await wait(); return { root, total: 390 * G, free: (390 - T1.s) * G, files: 1284310, exact: U.exact, secs: 4.8, hidden: 0, clean: 21.6 * G, moves: 82 * G, system: 46.8 * G }; }, usage_progress: () => 312000,
+        usage_exact: async ({ roots }) => { log.push(['usage_exact', roots]); await wait(); if (U.refuse) throw 'refused'; U.exact = true; return roots; },
+        usage_view: ({ node }) => { const t = at(node), crumbs = []; for (let x = t; x; x = x.up) crumbs.unshift({ id: x.id, n: x.n }); return { path: path(t), crumbs, map: out(t) }; }, usage_find: ({ path: p }) => { const t = all.find(x => path(x) === p); return t ? t.id : null; }, usage_path: ({ node }) => path(at(node)),
+        usage_lists: ({ node }) => ({ kids: (at(node).c || []).filter(x => x.s > 0).sort((a, b) => b.s - a.s).map(x => ({ ...out(x), c: undefined })), more: 0, files: [{ path: 'C:\\Users\\olexa\\Virtual Machines\\Windows 10.vmdk', s: 24 * G }, { path: 'C:\\hiberfil.sys', s: 12.7 * G }] }),
+        usage_types: () => [['vmdk', 35, 9], ['dll', 31, 90211], ['sys', 21, 812], ['zip', 14, 301], ['', 9, 40112]].map(([ext, s, f]) => ({ ext, s: s * G, f })),
+        usage_advice: () => ({ target: ['D:\\', 274 * G], items: [['temp', 'c', 'Temp', 0], ['winupdate', 'c', 'Кеш оновлень', 1], ['dev', 'c', 'Кеш розробки', 0], ['web', 'c', 'Кеш браузерів', 0], ['crash', 'c', 'CrashDumps', 0], ['folder', 'm', 'Virtual Machines', 0], ['downloads', 'm', 'Downloads', 0], ['videos', 'm', 'Videos', 0], ['program', 'h', 'MATLAB', 0], ['program', 'h', 'SOLIDWORKS', 0], ['sleep', 'h', 'hiberfil.sys', 1]].map(([id, group, n, admin]) => ({ id, group, s: Math.round(by(n).s * G), path: path(by(n)), admin: !!admin })).filter(x => x.s) }),
+        usage_clean: ({ ids }) => { log.push(['usage_clean', ids]); const m = { temp: 'Temp', winupdate: 'Кеш оновлень', dev: 'Кеш розробки', web: 'Кеш браузерів', crash: 'CrashDumps' }; ids.forEach(i => { if (!(U.refuse && i === 'winupdate')) cut(by(m[i]), 0); }); return { freed: 0, refused: U.refuse && ids.includes('winupdate') }; },
+        usage_gone: ({ paths }) => { log.push(['usage_gone', paths]); paths.forEach(p => { const t = all.find(x => path(x) === p); t && cut(t, 0); }); }, usage_redirect: a => { log.push(['usage_redirect', a]); }, usage_link: a => { log.push(['usage_link', a]); }, usage_sleep_off: () => { log.push(['usage_sleep_off']); cut(by('hiberfil.sys'), 0); }, usage_drop: () => null,
+      };
+    })(),
     trash_list: () => BIN.map(b => ({ ...b })), trash_forget: () => null, trash_empty: () => { BIN.length = 0; },
     set_icon: () => null, set_lang: () => null,
     fm_status: () => [false, false], set_default_fm: () => null, set_win_e: () => null, app_version: () => 'browser',

@@ -59,7 +59,7 @@ const ext = e => { if (e.d) return ''; const i = e.n.lastIndexOf('.'); return i 
 const kind = e => { if (e.d) return 'folder'; const x = ext(e); return /^(png|jpe?g|svg|ico|gif|webp|bmp)$/.test(x) ? 'img' : /^(zip|7z|rar|tar|gz|xz|bz2|zst|cab|iso)$/.test(x) ? 'arc' : /^(cs|py|js|ts|rs|json|xaml|html|css|ahk|toml|csproj|cmd|bat|ps1|xml|yml|yaml|c|cpp|h)$/.test(x) ? 'code' : /^(exe|dll|sys|msi)$/.test(x) ? 'exe' : 'file'; };
 
 /* ═════════ state ═════════ */
-const CFG0 = { perDir: true, photo: true, upd: true, theme: 'auto', glass: 'acrylic', alpha: 60, dense: 'normal', side: true, cmd: true, fk: true, hidden: false, system: false, dirSize: 'manual', units: 1024,
+const CFG0 = { perDir: true, photo: true, upd: true, scanAdmin: 'ask', theme: 'auto', glass: 'acrylic', alpha: 60, dense: 'normal', side: true, cmd: true, fk: true, hidden: false, system: false, dirSize: 'manual', units: 1024,
   dirsFirst: true, date: 'dmy', qs: 'letters', recycle: true, confirmDel: true, editor: 'notepad.exe', rclick: 'menu', tray: true, motion: true, color: true, logo2: 'color', fresh: true, panes: 'two', split: 0.5, sideW: 216, icons: 'system', selmark: 'text', lang: LANG };
 const newTab = path => ({ path, items: [], e: [], cur: 0, sel: new Set(), sort: { k: 'name', d: 1 }, view: 'full', hist: [path], hp: 0, mode: null, virt: [], top: 0, err: null, lid: 0, focus: null });
 const S = { act: 0, panels: [{ tabs: [], ti: 0, qv: false }, { tabs: [], ti: 0, qv: false }], hot: [], recent: { dirs: [], files: [] }, colors: {}, folders: {}, look: null, upd: {}, side: { order: ['hot', 'places', 'drives', 'rdirs', 'rfiles'], hidden: [], places: [] }, cfg: { ...CFG0 } };
@@ -129,6 +129,7 @@ async function load(p, t) {
 }
 function reload(p) { const t = tabOf(p), c = t.e[t.cur]; if (c && !c.up) t.focus = c.n; return load(p, t); }
 async function go(p, path, focus, fromHist) {
+  if (AN.on) anClose();
   const t = tabOf(p); path = norm(path); let items;
   try { items = await api.call('list_dir', { path }); } catch (er) { island(String(er)); return false; }
   for (const x of items) x.p = path;
@@ -323,10 +324,10 @@ function setCur(p, i, keepQS) { const t = tabOf(p); t.cur = Math.max(0, Math.min
 function activate(p) { if (S.act === p) return; S.act = p; qsClose(); render(); save(); }
 function showPrompt() { $('#cmdp').textContent = A().path + '>'; }
 function render() { renderPanel(0); renderPanel(1); renderSide(); renderQV(); showPrompt(); layout(); }
-/* In a narrow window one panel shows; the other slides in from the edge arrow, on Tab or by dragging. */
+/* In a narrow window, or when the window takes up to half of the screen, one panel shows; the other slides in from the edge arrow, on Tab or by dragging. */
 let single = false;
 function layout() {
-  const pn = $('#panes'), now = (pn.clientWidth > 0 && pn.clientWidth < 700) || S.cfg.panes === 'one';
+  const pn = $('#panes'), w = pn.clientWidth, want = S.cfg.panes, half = window.innerWidth <= screen.availWidth * .56, now = want === 'one' || w > 0 && (want === 'both' ? w < 480 : w < 700 || half);
   if (now !== single) { single = now; pn.classList.toggle('single', now); scheduleDraw(); }
   pn.style.setProperty('--k', single ? S.act : 0);
   const sp = Math.max(0.15, Math.min(0.85, +S.cfg.split || 0.5)), ps = $$('.panel');
@@ -406,7 +407,7 @@ async function refreshDrives() { try { DRIVES = await api.call('drives'); render
 const MENUS = [L(40), L(41), L(42), L(43), L(44)];
 const LOGO = '<svg width="24" height="24" viewBox="0 0 512 512"><defs><linearGradient id="se-lg" gradientUnits="userSpaceOnUse" x1="40.96" y1="40.96" x2="471.04" y2="471.04"><stop offset="0" stop-color="#62B6FF"/><stop offset="0.45" stop-color="#568CFF"/><stop offset="1" stop-color="#9A62FF"/></linearGradient></defs><path fill="url(#se-lg)" d="M80 192A32 32 0 0 1 16 192V129A113 113 0 0 1 129 16H192A32 32 0 0 1 192 80H129A49 49 0 0 0 80 129ZM432 192A32 32 0 0 0 496 192V129A113 113 0 0 0 383 16H320A32 32 0 0 0 320 80H383A49 49 0 0 1 432 129ZM80 320A32 32 0 0 0 16 320V383A113 113 0 0 0 129 496H192A32 32 0 0 0 192 432H129A49 49 0 0 1 80 383ZM432 320A32 32 0 0 1 496 320V383A113 113 0 0 1 383 496H320A32 32 0 0 1 320 432H383A49 49 0 0 0 432 383Z"/><rect x="224" y="138" width="64" height="236" rx="32" fill="#A56BFF"/></svg>';   // brand/family/make.py
 function renderChrome() {
-  $('#top').innerHTML = `<div class="tl" data-tauri-drag-region><span class="logo" title="Space.explore">${LOGO}</span><button class="flat" data-cmd="sidebar" title="${L(45)}">${ic('side')}</button>` + MENUS.map(m => `<button class="flat" data-menu="${m}">${m}</button>`).join('') +
+  $('#top').innerHTML = `<div class="tl" data-tauri-drag-region><span class="logo" title="Space.explore">${LOGO}</span><button class="flat" data-cmd="sidebar" title="${L(45)}">${ic('side')}</button>` + MENUS.map(m => `<button class="flat" data-menu="${m}">${m}</button>`).join('') + `<button class="flat" data-cmd="analysis" title="Ctrl+Shift+A">${T('Аналіз', 'Analysis')}</button>` +
     `</div><button id="pal" data-cmd="palette">${ic('search', 14)}<span>${L(46)}</span><kbd>Ctrl+Shift+P</kbd></button>
      <div class="tr" data-tauri-drag-region><button class="flat wc" data-cmd="settings" title="${L(47)}">${ic('wrench')}</button><button class="flat wc" data-win="min">${ic('min')}</button><button class="flat wc" data-win="max">${ic('max')}</button><button class="flat wc x" data-win="close">${ic('x')}</button></div>`;
   $('#fk').innerHTML = [['F3', L(48), 'view'], ['F4', L(49), 'edit'], ['F5', L(50), 'copy'], ['F6', L(51), 'move'], ['F7', L(52), 'mkdir'], ['F8', L(53), 'delete'], ['Alt+F7', L(13), 'search'], ['Alt+F5', L(54), 'pack']].map(([k, l, c]) => `<button data-cmd="${c}"><b>${k}</b>${l}</button>`).join('');
@@ -760,6 +761,7 @@ function placeMenu(at, path, hot) {
     if (d.kind === 4) items.push({ icon: 'x', label: T('Відʼєднати мережевий диск', 'Disconnect the network drive'), run: verb('disconnect') });
     if (d.kind === 3) items.push({ icon: 'trash', label: T('Очищення диска…', 'Disk Cleanup…'), run: () => api.call('run_program', { exe: 'cleanmgr.exe', args: ['/d', d.letter], cwd: '' }).catch(fail) });
     if (d.kind === 2) items.push({ icon: 'drive', label: T('Форматувати…', 'Format…'), run: verb('format') }); }
+  items.push({ icon: 'drive', label: T('Аналіз місця', 'Analyse the space'), run: () => analysis(path) });
   if (hot != null) items.push({ icon: 'x', label: T('Прибрати з обраного', 'Remove from favorites'), run: () => { S.hot.splice(hot, 1); save(); renderSide(); } });
   items.push({ icon: 'link', label: L(241), run: () => navigator.clipboard.writeText(path).then(() => island(L(242)), fail) }, { icon: 'info', label: L(237), run: () => props([path]) }, { icon: 'dots', label: L(150), run: () => api.call('shell_menu', { paths: [path], x: at[0] + w.left, y: at[1] + w.top, extended: false }).catch(fail) });
   pick({ at, title: base(path), items });
@@ -810,7 +812,7 @@ function settings() {
   const c = S.cfg, yn = (id, v, a = L(151), b = L(152)) => seg(id, [['1', a], ['0', b]], v ? 1 : 0);
   dlg({ title: L(153), cls: 'set', ok: '', cancel: L(154), focus: false, html: `<div style="margin-bottom:14px">${seg('tabsel', [['0', L(43)], ['1', L(40)], ['2', L(186)], ['3', L(187)], ['4', LANG === 'en' ? 'About' : 'Про програму']], '0')}</div>
    <div class="pages"><div class="track">
-   <div class="fld page"><label>${LANG === 'en' ? 'Language' : 'Мова'}</label>${seg('c-lang', [['uk', 'Українська'], ['en', 'English']], LANG)}<label>${L(155)}</label>${seg('c-theme', [['auto', L(188)], ['light', L(189)], ['dark', L(190)]], c.theme)}<label>${L(156)}</label>${yn('c-color', c.color, L(199), L(200))}<label>${T('Значок програми', 'App icon')}</label>${seg('c-logo2', [['color', T('Кольоровий', 'Colour')], ['mono', T('Чорно-білий', 'Black and white')]], c.logo2)}<label>${L(157)}</label>${seg('c-glass', [['acrylic', L(157)], ['blur', L(193)], ['mica', 'Mica'], ['none', L(194)]], c.glass)}<label>${L(158)}</label><input type="range" id="c-alpha" min="0" max="100" value="${c.alpha}"><label></label><span class="hint" style="margin:-6px 0 0">${L(159)}</span><label>${L(326)}</label>${seg('c-panes', [['two', L(327)], ['one', L(328)]], c.panes)}<label>${L(160)}</label>${seg('c-dense', [['normal', L(195)], ['compact', L(196)]], c.dense)}<label>${L(322)}</label>${seg('c-icons', [['system', L(323)], ['line', L(324)]], c.icons)}<label>${L(343)}</label>${yn('c-fresh', c.fresh, L(344), L(345))}<label>${L(318)}</label>${seg('c-selmark', [['text', L(319)], ['fill', L(320)]], c.selmark)}<label>${L(161)}</label>${yn('c-side', c.side, L(197), L(198))}<label>${L(162)}</label>${yn('c-cmd', c.cmd, L(197), L(198))}<label>${L(163)}</label>${yn('c-fk', c.fk, L(197), L(198))}<label>${L(164)}</label>${yn('c-motion', c.motion, L(199), L(200))}</div>
+   <div class="fld page"><label>${LANG === 'en' ? 'Language' : 'Мова'}</label>${seg('c-lang', [['uk', 'Українська'], ['en', 'English']], LANG)}<label>${L(155)}</label>${seg('c-theme', [['auto', L(188)], ['light', L(189)], ['dark', L(190)]], c.theme)}<label>${L(156)}</label>${yn('c-color', c.color, L(199), L(200))}<label>${T('Значок програми', 'App icon')}</label>${seg('c-logo2', [['color', T('Кольоровий', 'Colour')], ['mono', T('Чорно-білий', 'Black and white')]], c.logo2)}<label>${L(157)}</label>${seg('c-glass', [['acrylic', L(157)], ['blur', L(193)], ['mica', 'Mica'], ['none', L(194)]], c.glass)}<label>${L(158)}</label><input type="range" id="c-alpha" min="0" max="100" value="${c.alpha}"><label></label><span class="hint" style="margin:-6px 0 0">${L(159)}</span><label>${L(326)}</label>${seg('c-panes', [['two', T('Авто', 'Auto')], ['both', L(327)], ['one', L(328)]], c.panes)}<label>${L(160)}</label>${seg('c-dense', [['normal', L(195)], ['compact', L(196)]], c.dense)}<label>${L(322)}</label>${seg('c-icons', [['system', L(323)], ['line', L(324)]], c.icons)}<label>${L(343)}</label>${yn('c-fresh', c.fresh, L(344), L(345))}<label>${L(318)}</label>${seg('c-selmark', [['text', L(319)], ['fill', L(320)]], c.selmark)}<label>${L(161)}</label>${yn('c-side', c.side, L(197), L(198))}<label>${L(162)}</label>${yn('c-cmd', c.cmd, L(197), L(198))}<label>${L(163)}</label>${yn('c-fk', c.fk, L(197), L(198))}<label>${L(164)}</label>${yn('c-motion', c.motion, L(199), L(200))}</div>
    <div class="fld page"><label>${L(165)}</label>${yn('c-hidden', c.hidden, L(201), L(202))}<label>${L(166)}</label>${yn('c-system', c.system, L(201), L(202))}<label>${L(167)}</label>${seg('c-dirSize', [['off', L(203)], ['manual', L(204)], ['auto', L(205)]], c.dirSize)}<label>${L(168)}</label>${seg('c-units', [['1024', L(206)], ['1000', L(207)]], c.units)}<label>${L(169)}</label>${yn('c-dirsFirst', c.dirsFirst, L(208), L(209))}<label>${L(170)}</label>${seg('c-date', [['dmy', '27.12.2026'], ['iso', '2026-12-27']], c.date)}<label>${T('Вигляд і сортування', 'View and sorting')}</label>${yn('c-perDir', c.perDir, T('Кожна папка памʼятає свої', 'Each folder keeps its own'), T('Одні на вкладку', 'One per tab'))}<label>${T('Папки із фото', 'Photo folders')}</label>${yn('c-photo', c.photo, T('Великі значки', 'Large icons'), T('Як усі', 'Like the rest'))}</div>
    <div class="fld page"><label>${L(171)}</label>${seg('c-qs', [['letters', L(210)], ['cmd', L(211)]], c.qs)}<label>${L(172)}</label>${seg('c-rclick', [['menu', L(212)], ['select', L(213)]], c.rclick)}<label>${L(173)}</label>${yn('c-recycle', c.recycle, L(214), L(215))}<label>${L(174)}</label>${yn('c-confirmDel', c.confirmDel)}<label>${L(175)}</label><input class="in" id="c-editor" value="${esc(c.editor)}" placeholder="${L(176)}"></div>
    <div class="fld page"><label>${L(177)}</label>${yn('c-tray', c.tray, L(216), L(217))}<label>${L(178)}</label>${seg('c-auto', [['1', L(218)], ['0', L(152)]], 0)}<label>${L(179)}</label>${seg('c-deffm', [['1', L(151)], ['0', L(152)]], 0)}<label>${L(180)}</label>${seg('c-wine', [['1', L(151)], ['0', L(152)]], 0)}<label></label><span class="hint" style="margin:-4px 0 0">${L(181)}</span><label></label><span><button class="pill" id="fmtest">${LANG === 'en' ? 'Test…' : 'Перевірити…'}</button></span><label>${L(182)}</label><span>${ARCH ? esc(ARCH.name) + L(219) : L(136)}</span><label>${L(183)}</label><span id="ver">…</span><label>${L(184)}</label><span>%LocalAppData%\\SpaceExplore\\state.json</span><label></label><span class="hint" style="margin:0">${L(185)}</span></div>
@@ -861,7 +863,7 @@ function help() { const g = {}; CMDS.filter(c => c.run).forEach(c => (g[c.cat] =
 function other(side) { const t = A(), e = t.e[t.cur]; if (side === S.act) return go(S.act, O().path); go(side, e && !e.up && e.d ? full(e) : t.path); }
 function swap() { S.panels.reverse(); S.act = 1 - S.act; $$('.panel').forEach(e => e._tab = null); [0, 1].forEach(p => api.call('watch', { panel: p, path: tabOf(p).path }).catch(() => {})); render(); save(); }
 
-const CMD_ICONS = {"update": "down", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
+const CMD_ICONS = {"analysis": "drive", "update": "down", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
 /* ═════════ command registry: one list for keys, menus and command search ═════════ */
 const NO_TRASH = new Set(['print', 'admin', 'clippaste', 'newfile', 'edit', 'copy', 'move', 'rename', 'mkdir', 'mkfile', 'props', 'openwith', 'pack', 'unpack', 'mrename', 'color', 'calc', 'selsize', 'compare', 'sync', 'term', 'search', 'findhere', 'branch', 'hot', 'copypath']);
 const CMDS = [
@@ -904,17 +906,18 @@ const CMDS = [
   ['eject', T('Вийняти диск безпечно', 'Eject a drive'), L(42), '', () => { const d = DRIVES.filter(x => x.kind === 2 || x.kind === 5); if (!d.length) return island(T('Немає знімних дисків', 'No removable drives')); pick({ at: [240, 90], title: T('Вийняти диск', 'Eject a drive'), items: d.map(x => ({ icon: 'usb', label: `${x.letter} ${x.label}`, run: () => api.call('shell_verb', { paths: [x.letter + '\\'], verb: 'eject' }).then(() => setTimeout(refreshDrives, 1500)).catch(fail) })) }); }],
   ['addr', L(325), L(42), 'Alt+D', () => editPath(S.act)],
   ['clipcut', L(332), L(40), 'Ctrl+X', () => clip('cut')], ['clipcopy', L(333), L(40), 'Ctrl+C', () => clip('copy')], ['clippaste', L(334), L(40), 'Ctrl+V', clipPaste],
+  ['analysis', T('Аналіз диска', 'Drive analysis'), L(42), 'Ctrl+Shift+A', () => AN.on ? anClose() : analysis()],
   ['update', T('Перевірити оновлення', 'Check for updates'), L(42), '', () => updCheck(true)],
   ['reindex', L(270), L(42), '', () => { api.call('index_rebuild').catch(fail); island(L(271)); }], ['help', L(272), L(42), 'F1', help], ['settings', L(153), L(42), 'Ctrl+,', settings],
   ['sidebar', L(161), L(43), 'Ctrl+Shift+B', () => { S.cfg.side = !S.cfg.side; applyCfg(); save(); setTimeout(scheduleDraw, 260); }],
   ...VIEW_IDS.map(v => [v, L(VIEWS[v].n), L(43), 'Ctrl+Shift+' + VIEWS[v].k + (v === 'brief' ? ' · Ctrl+F1' : v === 'full' ? ' · Ctrl+F2' : ''), () => setView(v)]),
   ['sname', L(275), L(43), 'Ctrl+F3', () => sortBy('name')], ['sext', L(276), L(43), 'Ctrl+F4', () => sortBy('ext')], ['sdate', L(277), L(43), 'Ctrl+F5', () => sortBy('date')], ['ssize', L(278), L(43), 'Ctrl+F6', () => sortBy('size')],
-  ['panes', L(329), L(43), 'Alt+P', () => { S.cfg.panes = S.cfg.panes === 'one' ? 'two' : 'one'; render(); save(); setTimeout(scheduleDraw, 60); }],
+  ['panes', L(329), L(43), 'Alt+P', () => { S.cfg.panes = single ? 'both' : 'one'; layout(); if (S.cfg.panes === 'both') { S.cfg.panes = 'two'; layout(); if (single) S.cfg.panes = 'both'; } render(); save(); setTimeout(scheduleDraw, 60); }],
   ['qview', L(279), L(43), 'Ctrl+Q', () => { if (single) return island(L(280)); const o = S.panels[1 - S.act]; o.qv = !o.qv; render(); }], ['branch', L(281), L(43), 'Ctrl+B', branch],
   ['hidden', L(165), L(43), 'Ctrl+H', () => { S.cfg.hidden = !S.cfg.hidden; [0, 1].forEach(p => S.panels[p].tabs.forEach(build)); render(); save(); island(S.cfg.hidden ? L(282) : L(283)); }],
   ['tnew', L(284), L(44), 'Ctrl+T', tabNew], ['tclose', L(285), L(44), 'Ctrl+W', () => tabClose()], ['tnext', L(286), L(44), 'Ctrl+Tab', () => tabStep(1)], ['tprev', L(287), L(44), 'Ctrl+Shift+Tab', () => tabStep(-1)],
   ['tother', L(288), L(44), 'Ctrl+→ / Ctrl+←', null],
-].map(([id, title, cat, keys, run]) => ({ id, title, cat, keys, run: run && (() => A().mode === 'trash' && NO_TRASH.has(id) ? island(L(314)) : run()), icon: VIEWS[id] ? 'v_' + id : CMD_ICONS[id] || 'none' }));
+].map(([id, title, cat, keys, run]) => ({ id, title, cat, keys, run: run && (() => { if (AN.on && !AN_OK.has(id)) return island(T('Це робиться в панелях. Esc закриває аналіз', 'This is done in the panels. Esc closes the analysis')); if (AN.on && id === 'trash') anClose(); return A().mode === 'trash' && NO_TRASH.has(id) ? island(L(314)) : run(); }), icon: VIEWS[id] ? 'v_' + id : CMD_ICONS[id] || 'none' }));
 const cmd = id => { const c = CMDS.find(x => x.id === id); c && c.run && c.run(); };
 /* The Ctrl Shift P window: commands, go to path and find files by name.
    "f name" searches the current folder and below, "fa name" the whole computer (in-memory name index). */
@@ -972,7 +975,7 @@ function menu(name, btn) { pick({ anchor: btn, items: CMDS.filter(c => c.cat ===
 /* ═════════ keyboard ═════════ */
 function combo(e) { let k = e.code; const map = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Backslash: '\\', Comma: ',', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', NumpadMultiply: 'Num*', NumpadEnter: 'Enter', Minus: '-', Equal: '=' };
   if (/^Key/.test(k)) k = k.slice(3); else if (/^Digit/.test(k)) k = k.slice(5); else if (map[k]) k = map[k]; return (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + k; }
-const KEYS = { F1: 'help', F2: 'rename', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'delete', Delete: 'delete', 'Shift+Delete': 'wipe', 'Shift+F8': 'wipe', 'Shift+F6': 'rename', 'Shift+F4': 'mkfile', 'Shift+F2': 'compare', 'Alt+Enter': 'props', 'Ctrl+Alt+Z': 'undo', 'Ctrl+Shift+Enter': 'admin', 'Ctrl+Shift+Delete': 'trash', 'Alt+F5': 'pack', 'Alt+F9': 'unpack',
+const KEYS = { F1: 'help', F2: 'rename', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'delete', Delete: 'delete', 'Shift+Delete': 'wipe', 'Shift+F8': 'wipe', 'Shift+F6': 'rename', 'Shift+F4': 'mkfile', 'Shift+F2': 'compare', 'Alt+Enter': 'props', 'Ctrl+Alt+Z': 'undo', 'Ctrl+Shift+A': 'analysis', 'Ctrl+Shift+Enter': 'admin', 'Ctrl+Shift+Delete': 'trash', 'Alt+F5': 'pack', 'Alt+F9': 'unpack',
   'Ctrl+M': 'mrename', 'Alt+C': 'color', 'Shift+F10': 'menu', ContextMenu: 'menu', 'Ctrl+Shift+C': 'copypath', 'Ctrl+L': 'calc', 'Ctrl+A': 'selall', 'Ctrl+Num-': 'selnone', 'Ctrl+-': 'selnone', 'Num+': 'selmask', 'Num-': 'unselmask', 'Num*': 'selinv', Insert: 'selone', Space: 'selsize',
   'Alt+F7': 'search', 'Ctrl+D': 'hot', 'Alt+Down': 'hist', 'Alt+Left': 'back', 'Alt+Right': 'fwd', 'Ctrl+Z': 'back', 'Ctrl+Shift+Z': 'fwd', Backspace: 'parent', 'Ctrl+PageUp': 'parent', 'Ctrl+\\': 'root', 'Ctrl+U': 'swap', 'Alt+Z': 'same', 'Alt+S': 'sync', 'Alt+F1': 'drvL', 'Alt+F2': 'drvR',
   'Ctrl+Down': 'cmdline', 'Ctrl+Shift+T': 'term', 'Ctrl+R': 'refresh', 'Ctrl+Shift+P': 'palette', 'Ctrl+Shift+O': 'findhere', 'Ctrl+Shift+F': 'findall', 'Alt+D': 'addr', 'Ctrl+N': 'newfile', 'Ctrl+Shift+N': 'mkdir', 'Ctrl+C': 'clipcopy', 'Ctrl+X': 'clipcut', 'Ctrl+V': 'clippaste', 'Ctrl+,': 'settings', 'Ctrl+Shift+B': 'sidebar', 'Ctrl+F1': 'brief', 'Ctrl+F2': 'full', 'Ctrl+F3': 'sname', 'Ctrl+F4': 'sext', 'Ctrl+F5': 'sdate', 'Ctrl+F6': 'ssize',
@@ -981,6 +984,7 @@ VIEW_IDS.forEach(v => { KEYS['Ctrl+Shift+' + VIEWS[v].k] = v; });
 document.addEventListener('keydown', e => {
   const top = UI[UI.length - 1]; if (top) { top.key(e); return; }
   if (e.target.classList && e.target.classList.contains('addr')) return;
+  if (AN.on && anKey(e)) return;
   const c = combo(e), inp = $('#cmdi');
   if (document.activeElement === inp) {
     if (e.key === 'Enter') { runCmdLine(inp.value); inp.value = ''; inp.blur(); e.preventDefault(); return; }
@@ -1161,6 +1165,212 @@ window.addEventListener('resize', () => scheduleDraw());
 window.addEventListener('focus', () => { refreshDrives(); deskCheck(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyCfg);
 
+/* ═════════ analysis of a drive ═════════ */
+/* A map of the space on a drive with advice beside it. The colour says what can be done: green can be cleaned, blue can be moved to
+   another drive, grey is better left alone. The numbers come from usage.rs; here they are only drawn. */
+const AN = { on: false, root: '', node: 0, sum: null, adv: null, view: null, tab: 'tips', sel: null, off: new Set(), exact: false, busy: '', gen: 0, dropT: 0 };
+const AN_NAMES = { bin: [T('Кошик', 'Recycle Bin'), T('уже видалені файли', 'files deleted already')], temp: [T('Тимчасові файли', 'Temporary files'), T('старші за добу', 'older than a day')], winupdate: [T('Кеш оновлень Windows', 'Windows Update cache'), T('Windows завантажить знову, якщо треба', 'Windows downloads it again if needed')],
+  dev: [T('Кеш розробки', 'Developer caches'), 'npm, pip, cargo, NuGet, Gradle'], web: [T('Кеш браузерів', 'Browser caches'), T('паролі, історія й вкладки лишаються', 'passwords, history and tabs stay')], video: [T('Кеш відеокарти', 'Graphics card cache'), T('ігри й програми створять його знову', 'games and programs make it again')],
+  crash: [T('Звіти про збої програм', 'Program crash reports'), 'CrashDumps, WER'], wintemp: [T('Тимчасові файли Windows', 'Windows temporary files'), T('старші за добу', 'older than a day')], windumps: [T('Звіти про збої Windows', 'Windows crash reports'), 'Minidump, WER'],
+  downloads: [T('Завантаження', 'Downloads')], videos: [T('Відео', 'Videos')], documents: [T('Документи', 'Documents')], pictures: [T('Зображення', 'Pictures')], music: [T('Музика', 'Music')],
+  winold: [T('Попередня Windows', 'Previous Windows'), T('Windows.old: прибирає «Очищення диска»', 'Windows.old: Disk Cleanup removes it')], sleep: [T('Файл глибокого сну', 'Hibernation file'), 'hiberfil.sys'] };
+const anCall = (c, a = {}) => api.call('usage_' + c, { root: AN.root, ...a });
+const anPct = (a, b) => b ? Math.round(a / b * 100) + ' %' : '';
+const anDrive = () => /^[A-Z]:\\$/i.test(AN.root);
+/* Opens the analysis: of the drive the active panel is on, or of the given place. */
+async function analysis(where) {
+  const root = where || driveOf(A().path) + '\\'; clearTimeout(AN.dropT);
+  if (!AN.on) { AN.on = true; document.body.classList.add('an'); const el = document.createElement('div'); el.id = 'an'; $('#panes').after(el); qsClose(); anTop(); }
+  AN.root = root; const ask = S.cfg.scanAdmin !== 'no' && !AN.asked && !AN.exact && anDrive();
+  if (ask) { AN.asked = true; if (S.cfg.scanAdmin === 'yes') return anExact(); setTimeout(anAsk, 60); }   // the ordinary calculation goes on behind the question
+  return anOpen(root);
+}
+function anClose() {
+  if (!AN.on) return; AN.on = false; AN.gen++; document.body.classList.remove('an'); const el = $('#an'); el && el.remove(); anTip(); anTop(); layout(); scheduleDraw(); renderSide();
+  AN.dropT = setTimeout(() => { api.call('usage_drop').catch(() => {}); AN.exact = false; }, 600000);   // a million names is a lot of memory to keep for nothing
+}
+const anTop = () => { const b = $('#top [data-cmd="analysis"]'); b && b.classList.toggle('on', AN.on); };
+async function anOpen(root, fresh = false) {
+  const gen = ++AN.gen; Object.assign(AN, { root, node: 0, sum: null, adv: null, view: null, sel: null, busy: T('Читаю диск', 'Reading the drive') }); anDraw(); const stop = anWatch(gen);
+  try { const s = await anCall('open', { fresh }); if (gen !== AN.gen) return; AN.sum = s; AN.exact = s.exact; AN.busy = ''; await anGo(0); }
+  catch (er) { if (gen === AN.gen) { AN.busy = ''; AN.err = String(er); anDraw(); } return; } finally { stop(); }
+  anAdvice(gen);
+}
+async function anAdvice(gen = AN.gen) { try { const v = await anCall('advice'); if (gen !== AN.gen) return; AN.adv = v; anSide(); } catch (er) { if (gen === AN.gen) { AN.adv = { items: [], target: null }; anSide(); } } }
+/* While the drive is read, how many files have been counted. */
+function anWatch(gen) {
+  const h = setInterval(async () => { const n = await api.call('usage_progress').catch(() => 0), el = $('#anbusy'); if (gen === AN.gen && el && n) el.textContent = `${AN.busy}: ${n.toLocaleString(LANG === 'en' ? 'en' : 'uk')}`; }, 150);
+  return () => clearInterval(h);
+}
+function anAsk() {
+  dlg({ title: T('Дати права адміністратора?', 'Give administrator rights?'), ok: T('Дати права', 'Give rights'), cancel: T('Без прав', 'Without'), html: `<div class="hint" style="margin:0 0 10px;opacity:.85">${T('З ними Space.explore прочитає таблицю файлів диска напряму: набагато швидше, видно все, а розміри точні. Windows покаже своє запитання.', 'With them Space.explore reads the file table of the drive directly: much faster, everything is visible and the sizes are exact. Windows will show its own question.')}</div>
+    <div class="hint" style="margin:0 0 12px;opacity:.85">${T('Якщо відмовитися, розрахунок продовжиться, але з обмеженнями: закриті системні папки будуть одним блоком «Недоступно», розмір WinSxS приблизний, а перший розрахунок триває довше.', 'If you refuse, the calculation goes on, but with limits: closed system folders are one block, "Not accessible", the size of WinSxS is approximate, and the first calculation takes longer.')}</div><label class="anck"><input type="checkbox" id="an-keep"> ${T('Запамʼятати вибір', 'Remember the choice')}</label>`,
+    onOk(el) { if ($('#an-keep', el).checked) { S.cfg.scanAdmin = 'yes'; save(); } setTimeout(anExact, 0); },
+    init(el) { $('[data-x]', el).addEventListener('click', () => { if ($('#an-keep', el).checked) { S.cfg.scanAdmin = 'no'; save(); } island(T('Рахую без прав адміністратора: системні папки приблизно', 'Without administrator rights: system folders are approximate')); }); } });
+}
+async function anExact() {
+  if (AN.reading) return; AN.reading = true; const gen = ++AN.gen, roots = [AN.root, ...DRIVES.filter(d => d.kind === 3 && d.letter + '\\' !== AN.root).map(d => d.letter + '\\')];
+  AN.busy = T('Читаю таблицю файлів', 'Reading the file table'); anDraw(); const stop = anWatch(gen);
+  try { const done = await api.call('usage_exact', { roots }); AN.reading = false; stop(); if (gen !== AN.gen) return; AN.busy = ''; if (!done.includes(AN.root)) island(T('Цей диск без таблиці файлів NTFS, розрахунок звичайний', 'This drive has no NTFS file table, the ordinary calculation is used')); await anOpen(AN.root); }
+  catch (er) { AN.reading = false; stop(); if (gen !== AN.gen) return; AN.busy = ''; if (AN.view) { anDraw(); if (!AN.adv) anAdvice(); } else anOpen(AN.root); island(String(er) === 'refused' ? T('Прав не надано. Розрахунок лишається приблизним для системних папок', 'No rights given. System folders stay approximate') : String(er)); }
+}
+async function anGo(node) {
+  const gen = AN.gen; let v; try { v = await anCall('view', { node, max: 340 }); } catch (er) { return fail(er); } if (gen !== AN.gen) return;
+  Object.assign(AN, { node, view: v, sel: null }); anDraw(); if (AN.tab !== 'tips') anSide();
+}
+const anUp = () => { const c = AN.view && AN.view.crumbs; if (c && c.length > 1) anGo(c[c.length - 2].id); };
+
+/* ── drawing ── */
+function anDraw() {
+  const el = $('#an'); if (!el) return; anTip(); const s = AN.sum, used = s ? s.total - s.free : 0;
+  const pills = DRIVES.filter(d => d.total && (d.kind === 2 || d.kind === 3)).map(d => `<button class="pill${d.letter + '\\' === AN.root ? ' on' : ''}" data-anroot="${d.letter}\\">${d.letter} ${T('вільно', 'free')} ${fsize(d.free)}</button>`).join('') + `<button class="pill${anDrive() ? '' : ' on'}" data-anfolder title="${T('Проаналізувати папку активної панелі', 'Analyse the folder of the active panel')}">${anDrive() ? T('Папка з панелі', 'Folder of the panel') : esc(base(AN.root))}</button>`;
+  let bar = '';
+  if (s && s.total) {
+    const rest = Math.max(0, used - s.clean - s.moves - s.system - s.hidden), seg = [['c', T('Можна очистити', 'Can be cleaned'), s.clean], ['m', T('Можна перенести', 'Can be moved'), s.moves], ['o', T('Програми й файли', 'Programs and files'), rest], ['s', T('Система', 'System'), s.system], ['h', T('Недоступно', 'Not accessible'), s.hidden > 5e8 ? s.hidden : 0], ['f', T('Вільно', 'Free'), s.free]].filter(x => x[2] > 0);
+    bar = `<div class="cap">${seg.map(([k, , v]) => `<i class="k-${k}" style="flex:${v / s.total}"></i>`).join('')}</div><div class="lg">${seg.map(([k, n, v]) => `<span><i class="k-${k}"></i>${n} <b>${fsize(v)}</b></span>`).join('')}</div>`;
+  }
+  const c = AN.view ? AN.view.crumbs : [];
+  el.innerHTML = `<section class="pn"><div class="anh">${pills}<span class="sp"></span>${AN.busy ? `<small id="anbusy">${AN.busy}</small><i class="spin"></i>` : s ? `<small>${s.files.toLocaleString(LANG === 'en' ? 'en' : 'uk')} ${T('файлів', 'files')}${s.exact ? '' : ', ' + T('приблизно', 'approximate')}</small>${s.exact || !anDrive() ? '' : `<button class="pill" data-anexact title="${T('Прочитати таблицю файлів з правами адміністратора', 'Read the file table with administrator rights')}">${T('Точніше', 'Exact')}</button>`}<button class="flat" data-anfresh title="${T('Порахувати знову', 'Calculate again')}">${ic('refresh')}</button>` : ''}<button class="flat" data-anclose title="Esc">${ic('x')}</button></div>${bar}
+    <div class="ancr">${c.map((x, i) => i < c.length - 1 ? `<button class="flat" data-annode="${x.id}">${esc(x.n)}</button><i>›</i>` : `<b>${esc(x.n)}</b>`).join('')}${AN.view ? `<small>${fsize(AN.view.map.s)}${s && s.total && c.length === 1 ? ` ${T('із', 'of')} ${fsize(s.total)}` : ''}</small>` : ''}</div><div id="tm">${AN.err ? `<p>${esc(AN.err)}</p>` : ''}</div></section><section class="pn" id="anside"></section>`;
+  AN.err = ''; anSide(); anMap();
+}
+/* Squarified treemap: rows of tiles as close to squares as they come. */
+function squares(items, x, y, w, h, out) {
+  let i = 0, left = items.reduce((n, t) => n + t.s, 0); if (!left || w <= 0 || h <= 0) return out;
+  while (i < items.length) {
+    const side = Math.min(w, h), k = w * h / left; let row = 0, best = Infinity, j = i, big = 0, small = Infinity; if (!(k > 0) || side <= 0) break;
+    for (; j < items.length; j++) { const a = items[j].s * k, r = row + a, b = Math.max(big, a), m = Math.min(small, a), worst = Math.max(side * side * b / (r * r), r * r / (side * side * m)); if (worst > best) break; best = worst; row = r; big = b; small = m; }
+    const deep = row / side; let p = 0; for (; i < j; i++) { const len = items[i].s * k / deep; out.push(w >= h ? [items[i], x, y + p, deep, len] : [items[i], x + p, y, len, deep]); p += len; left -= items[i].s; }
+    if (w >= h) { x += deep; w -= deep; } else { y += deep; h -= deep; }
+  }
+  return out;
+}
+const anName = t => t.id < 0 ? T('інше', 'other') : t.n;
+function anMap() {
+  const tm = $('#tm'); if (!tm || !AN.view) return; const html = [], W = tm.clientWidth, H = tm.clientHeight, map = AN.view.map, hid = AN.sum && AN.sum.hidden > 5e8 && AN.node === 0 ? [{ id: -2, n: T('Недоступно', 'Not accessible'), s: AN.sum.hidden, f: 0, d: false, k: 'h' }] : [];
+  AN.tiles = new Map();
+  const put = (t, x, y, w, h) => {
+    // A folder with practically one thing inside is drawn together with it.
+    let name = anName(t); while (t.c && t.c.length && t.c[0].d && t.c[0].s > t.s * .97) { t = t.c[0]; name += ' › ' + anName(t); }
+    x += 1; y += 1; w -= 2; h -= 2; if (w < 3 || h < 3) return; AN.tiles.set(t.id, t); const at = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px`, id = `data-t="${t.id}"`;
+    if (t.c && t.c.length && w > 74 && h > 52) { html.push(`<div class="g" ${id} style="${at}"><span>${esc(name)} · ${fsize(t.s)}</span></div>`); squares(t.c, x + 3, y + 21, w - 6, h - 24, []).forEach(a => put(...a)); return; }
+    html.push(`<div class="k-${t.k || 'o'}" ${id} style="${at}">${w > 46 && h > 20 ? `<span>${esc(name)}</span>${h > 38 ? `<small>${fsize(t.s)}</small>` : ''}` : ''}</div>`);
+  };
+  const top = map.c && map.c.length ? [...map.c, ...hid].sort((a, b) => b.s - a.s) : [map];
+  squares(top, 0, 0, W, H, []).forEach(a => put(...a)); tm.innerHTML = html.join(''); if (AN.sel != null) anPick(AN.sel);
+}
+function anPick(id) { AN.sel = id; $$('#tm .hv,#anside .ls.hv').forEach(x => x.classList.remove('hv')); if (id == null || id < 0) return; const e = $(`#tm [data-t="${id}"]`); e && e.classList.add('hv'); const r = $(`#anside [data-row="${id}"]`); r && r.classList.add('hv'); }
+function anTip(t, x, y) {
+  let el = $('#antip'); if (!t) return el && el.remove(); if (!el) { el = document.createElement('div'); el.id = 'antip'; el.className = 'glass'; win.append(el); }
+  const why = { c: T('можна очистити', 'can be cleaned'), m: T('можна перенести', 'can be moved'), s: T('системне, краще не чіпати', 'system, better left alone'), h: T('видно лише з правами адміністратора', 'visible only with administrator rights') }[t.k];
+  el.innerHTML = `<b>${esc(anName(t))}</b><span>${fsize(t.s)}${AN.view ? ', ' + anPct(t.s, AN.view.map.s) : ''}${t.f > 1 ? ' · ' + t.f.toLocaleString(LANG === 'en' ? 'en' : 'uk') + ' ' + T('файлів', 'files') : ''}</span>${why ? `<span>${why}</span>` : ''}${t.d ? `<span class="q">${T('двічі клацнути: зайти', 'double-click: go inside')}</span>` : ''}`;
+  const w = win.getBoundingClientRect(); el.style.left = Math.min(x - w.left + 16, w.width - el.offsetWidth - 10) + 'px'; el.style.top = Math.min(y - w.top + 18, w.height - el.offsetHeight - 10) + 'px';
+}
+/* ── the right side: advice, contents, kinds of files ── */
+function anSide() {
+  const el = $('#anside'); if (!el) return; const tabs = [['tips', T('Поради', 'Advice')], ['big', T('Найбільші', 'Largest')], ['types', T('Типи файлів', 'File types')]];
+  el.innerHTML = `<div class="anh">${seg('antab', tabs, AN.tab)}</div><div class="anb"></div>`; segSync(el); const box = $('.anb', el);
+  if (AN.tab === 'tips') return anTips(box); if (!AN.view) return; const gen = AN.gen, node = AN.node, all = AN.view.map.s, ok = () => gen === AN.gen && node === AN.node && box.isConnected;
+  if (AN.tab === 'big') anCall('lists', { node }).then(v => { if (!ok()) return; const top = v.kids.length ? v.kids[0].s : 1, what = { c: T('можна очистити', 'can be cleaned'), m: T('можна перенести', 'can be moved'), s: T('системне', 'system') };
+    box.innerHTML = `<h6>${esc(AN.view.path)}</h6>` + v.kids.map(k => `<div class="ls" data-row="${k.id}" data-dir="${+k.d}"><span>${esc(k.n)}</span><em>${fsize(k.s)}</em><u><i class="k-${k.k || 'o'}" style="width:${(k.s / top * 100).toFixed(1)}%"></i></u><small>${what[k.k] || (k.d ? objs(k.f) : '')}</small><small>${anPct(k.s, all)}</small></div>`).join('') + (v.more ? `<h6>${T('і ще', 'and')} ${objs(v.more)}</h6>` : '')
+      + (v.files.length ? `<h6 style="margin-top:16px">${T('Найбільші файли всередині', 'The largest files inside')}</h6>` + v.files.map(f => `<div class="lf" data-file="${esc(f.path)}" title="${esc(f.path)}"><span>${esc(base(f.path))}<small>${esc(parent(f.path) || '')}</small></span><em>${fsize(f.s)}</em></div>`).join('') : ''); }).catch(() => {});
+  else anCall('types', { node }).then(v => { if (!ok()) return; const top = v.length ? v[0].s : 1; box.innerHTML = `<h6>${esc(AN.view.path)}</h6>` + v.map(k => `<div class="ls"><span>${k.ext ? '.' + esc(k.ext) : T('без розширення', 'no extension')}</span><em>${fsize(k.s)}</em><u><i class="k-o" style="width:${(k.s / top * 100).toFixed(1)}%"></i></u><small>${objs(k.f)}</small><small>${anPct(k.s, all)}</small></div>`).join(''); }).catch(() => {});
+}
+const anPicked = () => (AN.adv ? AN.adv.items : []).filter(a => a.group === 'c' && !AN.off.has(a.id));
+function anTips(box) {
+  const v = AN.adv; if (!v) { box.innerHTML = AN.busy ? '' : `<h6>${T('Шукаю, що можна звільнити…', 'Looking for what can be freed…')}</h6>`; return; }
+  const by = g => v.items.filter(a => a.group === g), sum = l => l.reduce((n, a) => n + a.s, 0), c = by('c'), m = by('m'), h = by('h'), to = v.target ? v.target[0].slice(0, 2) : '', name = a => AN_NAMES[a.id] ? AN_NAMES[a.id][0] : base(a.path), chosen = anPicked();
+  const sec = (k, t, n) => `<div class="sec"><i class="k-${k}"></i>${t}<span class="sp"></span>${n ? `<em>${fsize(n)}</em>` : ''}</div>`;
+  if (!v.items.length) { box.innerHTML = `<h6>${T('Радити нічого: великого зайвого тут немає.', 'No advice: there is nothing large to spare here.')}</h6>`; return; }
+  box.innerHTML = `<div class="big">${fsize(sum(c) + (to ? sum(m) : 0))}</div><div class="sub">${T('можна звільнити на', 'can be freed on')} ${esc(AN.root.replace(/\\$/, ''))}</div>`
+    + (c.length ? sec('c', T('Очистити', 'Clean'), sum(c)) + c.map(a => `<label class="rw"><input type="checkbox" data-ck="${a.id}"${AN.off.has(a.id) ? '' : ' checked'}><span class="t">${name(a)}<small>${esc(AN_NAMES[a.id][1])}${a.admin ? ', ' + T('потрібні права', 'needs rights') : ''}</small></span><em>${fsize(a.s)}</em></label>`).join('') + `<button class="pill on wide" data-anclean${chosen.length ? '' : ' disabled'}>${T('Очистити', 'Clean')} ${chosen.length ? fsize(sum(chosen)) : ''}</button>` : '')
+    + (m.length && to ? sec('m', T('Перенести на', 'Move to') + ' ' + to, sum(m)) + m.map(a => `<div class="rw" title="${esc(a.path)}"><span class="t" data-anfind="${esc(a.path)}">${esc(name(a))}<small>${a.id === 'folder' ? esc(a.path) : T('Windows запамʼятає нове місце', 'Windows remembers the new place')}</small></span><em>${fsize(a.s)}</em><button class="pill" data-anmove="${v.items.indexOf(a)}">${T('Перенести', 'Move')}</button></div>`).join('') : '')
+    + (h.length ? sec('o', T('Лише вручну', 'By hand only'), 0) + h.map(a => `<div class="rw" title="${esc(a.path)}"><span class="t" data-anfind="${esc(a.path)}">${esc(name(a))}<small>${a.id === 'program' ? T('програма: перевстановити на', 'a program: install it again on') + ' ' + (to || T('інший диск', 'another drive')) : AN_NAMES[a.id][1]}</small></span><em>${fsize(a.s)}</em><button class="pill" data-anhand="${a.id}">${a.id === 'sleep' ? T('Докладніше', 'More') : T('Відкрити', 'Open')}</button></div>`).join('') : '');
+}
+
+/* ── actions ── */
+/* After something was freed: the numbers and the map again, without reading the drive. */
+async function anAfter() { await refreshDrives(); if (!AN.on) return; const gen = AN.gen; try { AN.sum = await anCall('open', { fresh: false }); } catch (er) { return; } if (gen !== AN.gen) return; await anGo(AN.node); anAdvice(); [0, 1].forEach(p => reload(p)); }
+function anClean() {
+  const l = anPicked(), ids = l.filter(a => a.id !== 'bin').map(a => a.id), bin = l.some(a => a.id === 'bin'), size = l.reduce((n, a) => n + a.s, 0), root = AN.root; if (!l.length) return;
+  dlg({ title: T('Очистити?', 'Clean?'), ok: T('Очистити', 'Clean') + ' ' + fsize(size), html: `<div class="hint" style="margin:0 0 8px;opacity:.85">${l.map(a => `${AN_NAMES[a.id][0]}: ${fsize(a.s)}`).join('<br>')}</div><div class="hint" style="margin:0">${T('Файли видаляються назавжди, повз кошик. Те, що зараз відкрите в програмах, лишиться.', 'The files are deleted for good, not to the Recycle Bin. What programs have open now stays.')}${l.some(a => a.admin) ? ' ' + T('Для частини Windows запитає права адміністратора; якщо відмовити, решту буде очищено.', 'For some of it Windows asks for administrator rights; if refused, the rest is cleaned.') : ''}</div>`, onOk() { (async () => {
+    const id = ++opN, card = opCard(id, T('Очищення', 'Cleaning'), l.length), free = d => { const x = DRIVES.find(y => y.letter + '\\' === d); return x ? x.free : 0; }, was = free(root); let refused = false; FOPS++;
+    try { if (ids.length) { const r = await api.call('usage_clean', { id, root, ids, size: size || 1 }); refused = r.refused; } if (bin) await api.call('trash_empty', { id }); } catch (er) { fail(er); } finally { FOPS--; card.close(); }
+    if (bin) { TRASH = null; UNDO.splice(0, UNDO.length, ...UNDO.filter(u => u.kind !== 'delete')); await api.call('usage_gone', { root, paths: [root + '$Recycle.Bin'] }).catch(() => {}); }
+    await anAfter(); const n = Math.max(0, free(root) - was); island(T('Звільнено ', 'Freed ') + fsize(n) + (refused ? T('. Без прав адміністратора системне лишилося', '. Without administrator rights the system part stayed') : ''));
+  })(); } });
+}
+/* A folder goes to another drive. Downloads, Videos and so on are registered in Windows at the new place; any other folder may leave
+   a link behind, so that programs which remember the old path still find it. */
+function anMove(a) {
+  const to = AN.adv.target; if (!to) return; const own = a.id !== 'folder', dst0 = to[0] + base(a.path), root = AN.root;
+  if (to[1] < a.s * 1.05) return island(T('На диску ' + to[0].slice(0, 2) + ' мало місця: вільно ', 'Not enough space on ' + to[0].slice(0, 2) + ': free ') + fsize(to[1]));
+  dlg({ title: `${T('Перенести', 'Move')} «${esc(own ? AN_NAMES[a.id][0] : base(a.path))}», ${fsize(a.s)}`, ok: T('Перенести', 'Move'), html: `<div class="fld"><label>${T('Звідки', 'From')}</label><span style="opacity:.7;word-break:break-all">${esc(a.path)}</span><label>${T('Куди', 'To')}</label><input class="in" id="an-to" value="${esc(dst0)}" spellcheck="false">${own ? '' : `<label></label><label class="anck"><input type="checkbox" id="an-link" checked> ${T('Лишити посилання на старому місці', 'Leave a link at the old place')}</label>`}</div>
+    <div class="hint">${own ? T('Файли перейдуть у нову папку, а Windows і програми вважатимуть її своєю: нові файли одразу йтимуть туди.', 'The files go to the new folder, and Windows and programs take it for their own: new files go there at once.') : T('Із посиланням програми, які памʼятають старий шлях, далі знаходитимуть файли. Закрийте їх перед перенесенням.', 'With the link, programs that remember the old path still find the files. Close them before moving.')}</div>`,
+    onOk(el) { const dst = norm($('#an-to', el).value.trim()), link = !own && $('#an-link', el).checked; if (!/^[A-Z]:\\./i.test(dst) || driveOf(dst).toUpperCase() === driveOf(a.path).toUpperCase()) { island(T('Потрібна папка на іншому диску', 'A folder on another drive is needed')); return false; } anMoveRun(a, dst, own, link, root); } });
+}
+async function anMoveRun(a, dst, own, link, root) {
+  let done = false;
+  try {
+    if (own) {
+      await api.call('mkdirs', { path: dst }); const items = await api.call('list_dir', { path: a.path });
+      done = !items.length || await fop(items.map(x => ({ kind: 'move', src: join(a.path, x.n), dst, name: '' })));
+      if (done) { const left = await api.call('list_dir', { path: a.path }).catch(() => []); done = !left.length; }   // something was skipped: the old folder stays the right one
+      if (done) { await api.call('usage_redirect', { id: a.id, from: a.path, to: dst }); PLACES = await api.call('known_folders').catch(() => PLACES); }
+    } else {
+      if (await isDir(dst)) return island(T('Така папка там уже є', 'There is such a folder already'));
+      await api.call('mkdirs', { path: parent(dst) }); done = await fop([{ kind: 'move', src: a.path, dst: parent(dst), name: base(dst) }]);
+      if (done && link) await api.call('usage_link', { from: a.path, to: dst });
+    }
+  } catch (er) { fail(er); done = false; }
+  await api.call('usage_gone', { root, paths: [a.path] }).catch(() => {}); await anAfter();
+  if (done) island(T('Перенесено до ', 'Moved to ') + dst); else dlg({ title: T('Перенесено не все', 'Not everything was moved'), ok: '', cancel: L(154), html: `<div class="hint" style="margin:0;opacity:.85">${own ? T('Частина файлів лишилася на старому місці, тому Windows далі вважає своєю стару папку. Закрийте програми, які їх тримають, і перенесіть ще раз: файли зберуться в тій самій новій папці.', 'Some files stayed at the old place, so Windows keeps the old folder as its own. Close the programs that hold them and move again: the files come together in the same new folder.') : T('Перевірте обидві папки: те, що перенесено, лежить у ', 'Check both folders: what was moved is in ') + esc(dst)}</div>` });
+}
+function anHand(id) {
+  if (id === 'program') return api.call('open_path', { path: 'ms-settings:appsfeatures', verb: '' }).catch(fail);
+  if (id === 'winold') return api.call('run_program', { exe: 'cleanmgr.exe', args: ['/d', AN.root.slice(0, 2)], cwd: '' }).catch(fail);
+  const a = AN.adv.items.find(x => x.id === 'sleep'), root = AN.root;
+  dlg({ title: T('Вимкнути глибокий сон?', 'Turn hibernation off?'), ok: T('Вимкнути', 'Turn off'), html: `<div class="hint" style="margin:0;opacity:.85">${T(`Файл hiberfil.sys займає ${fsize(a.s)}. Windows зберігає в ньому памʼять, коли компʼютер засинає надовго. Якщо вимкнути, файл зникне, але зникнуть і режим глибокого сну, і швидкий запуск, а ноутбук із розрядженою батареєю втратить відкрите. Звичайний сон працюватиме. Повернути: powercfg /hibernate on від адміністратора.`, `The file hiberfil.sys takes ${fsize(a.s)}. Windows keeps the memory in it when the computer sleeps for long. Turned off, the file goes, but so do hibernation and fast startup, and a laptop with an empty battery loses what was open. Ordinary sleep still works. To bring it back: powercfg /hibernate on as administrator.`)}</div>`,
+    onOk() { (async () => { try { await api.call('usage_sleep_off'); await api.call('usage_gone', { root, paths: [a.path] }).catch(() => {}); await anAfter(); island(T('Глибокий сон вимкнено', 'Hibernation is off')); } catch (er) { island(String(er) === 'refused' ? T('Прав не надано, нічого не змінено', 'No rights given, nothing was changed') : String(er)); } })(); } });
+}
+/* A place of the map in the panel: a folder opens, a file is shown in its folder. */
+async function anShow(path, dir) { anClose(); if (dir) go(S.act, path); else go(S.act, parent(path), base(path)); }
+async function anMenu(at, id, path) {
+  const t = id != null ? AN.tiles.get(id) : null; if (!path) { if (id == null || id < 0) return; path = await anCall('path', { node: id }).catch(() => ''); } if (!path) return; const dir = t ? t.d : false, sys = t && t.k === 's', root = AN.root, w = win.getBoundingClientRect();
+  pick({ at, title: base(path) || path, items: [...(dir ? [{ icon: 'folder', label: T('Зайти на карті', 'Go inside on the map'), run: () => anGo(id) }] : []), { icon: 'cols', label: T('Показати в панелі', 'Show in the panel'), run: () => anShow(path, dir) }, { sep: 1 },
+    ...(sys ? [] : [{ icon: 'trash', label: T('Видалити в кошик', 'Delete to the Recycle Bin'), run: () => anDelete(path) }]), { icon: 'link', label: L(241), run: () => navigator.clipboard.writeText(path).then(() => island(L(242)), fail) }, { icon: 'info', label: L(237), run: () => props([path]) }, { icon: 'dots', label: L(150), run: () => api.call('shell_menu', { paths: [path], x: at[0] + w.left, y: at[1] + w.top, extended: false }).catch(fail) }] });
+  function anDelete(p) { dlg({ title: T('Видалити в кошик?', 'Delete to the Recycle Bin?'), ok: T('Видалити', 'Delete'), html: `<div class="hint" style="margin:0;opacity:.85;word-break:break-all">${esc(p)}${t ? `<br>${fsize(t.s)}` : ''}</div><div class="hint">${T('Місце звільниться, коли кошик буде очищено.', 'The space is freed when the Recycle Bin is emptied.')}</div>`, onOk() { (async () => { await fop([{ kind: 'delete', src: p }], { recycle: true }); await api.call('usage_gone', { root, paths: [p] }).catch(() => {}); await anAfter(); })(); } }); }
+}
+/* Mouse and keys belong to the analysis while it is open. */
+const AN_OK = new Set(['palette', 'help', 'settings', 'sidebar', 'analysis', 'update', 'trash', 'emptybin', 'reindex', 'exit', 'quit', 'cmdline', 'eject', 'undo']);
+function anKey(e) {
+  const c = combo(e); if (document.activeElement === $('#cmdi')) return false;
+  if (e.key === 'Escape') anClose(); else if (e.key === 'Backspace' || c === 'Alt+ArrowUp' || c === 'Ctrl+PageUp') anUp(); else if (c === 'Ctrl+R' || c === 'F5') anOpen(AN.root, true);
+  else if (e.key === 'Enter' && AN.sel > 0) { const t = AN.tiles.get(AN.sel); if (t && t.d) anGo(AN.sel); }
+  else if (KEYS[c] && AN_OK.has(KEYS[c])) cmd(KEYS[c]); else if (!(e.ctrlKey || e.altKey || /^F\d|^Tab$/.test(e.key))) return true;
+  e.preventDefault(); return true;
+}
+$('#main').addEventListener('mousemove', e => { const x = AN.on && !UI.length && e.target.closest('#tm [data-t]'); anTip(x ? AN.tiles.get(+x.dataset.t) : null, e.clientX, e.clientY); });
+$('#main').addEventListener('mouseleave', () => anTip());
+$('#main').addEventListener('click', e => {
+  const q = s => e.target.closest('#an ' + s); let x; if (!AN.on) return;
+  if (x = q('[data-t]')) return anPick(+x.dataset.t);
+  if (x = q('[data-anroot]')) return anOpen(x.dataset.anroot).then(() => AN.on);
+  if (q('[data-anfolder]')) return anOpen(A().path);
+  if (q('[data-anclose]')) return anClose(); if (q('[data-anexact]')) return anExact(); if (q('[data-anfresh]')) return anOpen(AN.root, true);
+  if (x = q('[data-annode]')) return anGo(+x.dataset.annode);
+  if (x = q('#antab button')) { AN.tab = x.dataset.v; return anSide(); }
+  if (q('[data-anclean]')) return anClean(); if (x = q('[data-anmove]')) return anMove(AN.adv.items[+x.dataset.anmove]); if (x = q('[data-anhand]')) return anHand(x.dataset.anhand);
+  if (x = q('[data-anfind]')) return anCall('find', { path: x.dataset.anfind }).then(n => n != null && anGo(n)).catch(() => {});
+  if (x = q('[data-row]')) return anPick(+x.dataset.row);
+});
+$('#main').addEventListener('change', e => { const x = e.target.closest('#an [data-ck]'); if (!x) return; x.checked ? AN.off.delete(x.dataset.ck) : AN.off.add(x.dataset.ck); const b = $('.anb'), y = b.scrollTop; anTips(b); b.scrollTop = y; });
+$('#main').addEventListener('dblclick', e => { if (!AN.on) return; let x = e.target.closest('#tm [data-t]'); if (x) { const t = AN.tiles.get(+x.dataset.t); if (t.id < 0) return; return t.d ? anGo(t.id) : anCall('path', { node: t.id }).then(p => anShow(p, false)).catch(fail); }
+  if (x = e.target.closest('#an [data-row]')) return +x.dataset.dir ? anGo(+x.dataset.row) : anCall('path', { node: +x.dataset.row }).then(p => anShow(p, false)).catch(fail); if (x = e.target.closest('#an [data-file]')) anShow(x.dataset.file, false); });
+$('#main').addEventListener('contextmenu', e => { if (!AN.on || !e.target.closest('#an')) return; e.preventDefault(); e.stopPropagation(); const x = e.target.closest('[data-t],[data-row]'), f = e.target.closest('[data-file]'), w = win.getBoundingClientRect(), at = [e.clientX - w.left, e.clientY - w.top]; anTip();
+  if (f) return anMenu(at, null, f.dataset.file); if (!x) return; const id = +(x.dataset.t ?? x.dataset.row); if (x.dataset.row && !AN.tiles.has(id)) return anCall('path', { node: id }).then(p => anMenu(at, null, p)).catch(() => {}); anPick(id); anMenu(at, id); });
+new ResizeObserver(() => { if (AN.on) requestAnimationFrame(anMap); }).observe($('#main'));
+
 /* ═════════ updates ═════════ */
 /* Once a day GitHub is asked for the number of the latest release. A notice put aside comes back in a day. The number found is
    remembered, so after a restart the notice comes up without a network too. The same behaviour as in Space.pdf. */
@@ -1299,5 +1509,5 @@ async function updStart() {
   updStart();
 })();
 
-window.__gc = { updCheck, CARDS_: CARDS, S, tabOf, UI, A, go, trash, photos, moveLooks };
+window.__gc = { AN, analysis, anClose, updCheck, CARDS_: CARDS, S, tabOf, UI, A, go, trash, photos, moveLooks };
 })();
