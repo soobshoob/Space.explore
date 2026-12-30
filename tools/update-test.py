@@ -33,7 +33,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever, daemon=True).start()
 os.environ["SPACE_EXPLORE_TEST_SERVER"] = f"http://127.0.0.1:{PORT}"
-os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=9222"
 
 
 def ok(what, good, more=""):

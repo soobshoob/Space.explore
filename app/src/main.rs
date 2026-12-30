@@ -637,7 +637,11 @@ fn main() {
             save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
-            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // The end-to-end check presses the buttons through this port; ordinary builds do not have it.
+            #[cfg(feature = "e2e")]
+            let win = win.additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222");
+            let win = win
                 .title("Space.explore")
                 .inner_size(1440.0, 860.0)
                 .min_inner_size(900.0, 480.0)
