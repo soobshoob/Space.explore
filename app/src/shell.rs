@@ -1572,6 +1572,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
+    fn zz_probe_read_only() {
+        let _one = BIN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = FOF_NOCONFIRMMKDIR | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        let bin = FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
+        let full = base | bin | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
+        let root = PathBuf::from(std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().trim_start_matches(r"\\?\")).join("space-probe");
+        let _ = std::fs::remove_dir_all(&root);
+        std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            for (i, (name, flags)) in [("full", full), ("full+rename", full | FOF_RENAMEONCOLLISION), ("no elevation", full & !FOFX_SHOWELEVATIONPROMPT), ("only bin", base | bin), ("allowundo only", base | FOF_ALLOWUNDO), ("recycle only", base | FOFX_RECYCLEONDELETE), ("undo record", base | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE), ("nuke warning", base | bin | FOF_WANTNUKEWARNING), ("for good", base), ("for good full", base | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT)].into_iter().enumerate() {
+                for kind in ["file inside", "file", "dir attr"] {
+                    let d = root.join(format!("{i}{}", kind.replace(' ', "")));
+                    std::fs::create_dir_all(&d).unwrap();
+                    let f = d.join("r.txt");
+                    std::fs::write(&f, "x").unwrap();
+                    let ro = if kind == "dir attr" { &d } else { &f };
+                    let _ = std::process::Command::new("attrib").arg("+r").arg(ro).output();
+                    let what = if kind == "file" { &f } else { &d };
+                    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap();
+                    op.SetOperationFlags(flags).unwrap();
+                    let it: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(what.to_string_lossy().as_ref()), None).unwrap();
+                    op.DeleteItem(&it, None).unwrap();
+                    let r = op.PerformOperations();
+                    println!("probe {name}, {kind}: {:?} gone {}", r.map_err(|e| e.code()), !what.exists());
+                }
+            }
+            CoUninitialize();
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
     fn typed_places() {
         with_com(|| {
             assert_eq!(place("D:\\Work"), Some("D:\\Work".into()));
