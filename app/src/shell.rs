@@ -261,8 +261,8 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         }
         self.pre(&it)
     }
-    fn PostDeleteItem(&self, _: u32, it: Sh, hr: HRESULT, _: Sh) -> Res {
-        self.post(&it, hr)
+    fn PostDeleteItem(&self, _: u32, it: Sh, hr: HRESULT, new: Sh) -> Res {
+        self.post_made(&it, hr, &new)
     }
     fn PreNewItem(&self, _: u32, _: Sh, _: &PCWSTR) -> Res {
         self.go()
@@ -303,6 +303,9 @@ pub fn file_op(owner: isize, ops: &[Op], recycle: bool, merged: &[String], state
             }
             result = file_op_inner(owner, &list, recycle, replace, Sink { state: state.clone(), report: report.clone(), recycle, from, span, now: Default::default() });
         }
+        if recycle {
+            recycle_read_only(owner, ops, &state, &report);
+        }
         CoUninitialize();
         let cancelled = state.cancel.load(std::sync::atomic::Ordering::SeqCst);
         let failed = std::mem::take(&mut *state.failed.lock().unwrap());
@@ -320,6 +323,51 @@ pub fn file_op(owner: isize, ops: &[Op], recycle: bool, merged: &[String], state
         }
         let made = std::mem::take(&mut *state.made.lock().unwrap());
         Ok(OpResult { cancelled, failed, no_bin, made })
+    }
+}
+/// Windows does not put a folder into the Recycle Bin if a read-only file is anywhere inside (every git repository has them): it
+/// answers "access denied" whatever the settings. The mark is taken off, the folder goes, and the mark is put back in the bin.
+unsafe fn recycle_read_only(owner: isize, ops: &[Op], state: &std::sync::Arc<OpState>, report: &Report) {
+    fn marked(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
+        for x in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(m) = x.path().symlink_metadata() else { continue };
+            if m.file_type().is_symlink() {
+                continue;
+            }
+            if m.is_dir() {
+                marked(&x.path(), base, out);
+            } else if m.permissions().readonly() {
+                out.extend(x.path().strip_prefix(base).map(Path::to_path_buf));
+            }
+        }
+    }
+    fn mark(root: &Path, files: &[PathBuf], on: bool) {
+        for f in files {
+            let f = root.join(f);
+            if let Ok(m) = f.symlink_metadata() {
+                let mut p = m.permissions();
+                p.set_readonly(on);
+                let _ = std::fs::set_permissions(&f, p);
+            }
+        }
+    }
+    let no = tr("немає доступу", "access denied");
+    for o in ops.iter().filter(|o| o.kind == "delete") {
+        let dir = Path::new(&o.src);
+        let refused = state.failed.lock().unwrap().iter().any(|f| f.why == no && f.path.eq_ignore_ascii_case(&o.src));
+        if !refused || !dir.is_dir() || state.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            continue;
+        }
+        let mut files = Vec::new();
+        marked(dir, dir, &mut files);
+        if files.is_empty() {
+            continue;
+        }
+        mark(dir, &files, false);
+        state.failed.lock().unwrap().retain(|f| !f.path.eq_ignore_ascii_case(&o.src));
+        let _ = file_op_inner(owner, &[o], true, false, Sink { state: state.clone(), report: report.clone(), recycle: true, from: 0.0, span: 1.0, now: Default::default() });
+        let now = state.made.lock().unwrap().iter().rev().find(|(old, _)| old.eq_ignore_ascii_case(&o.src)).map(|(_, new)| PathBuf::from(new));
+        mark(if dir.exists() { dir } else { now.as_deref().unwrap_or(dir) }, &files, true);
     }
 }
 unsafe fn file_op_inner(owner: isize, ops: &[&Op], recycle: bool, replace: bool, sink: Sink) -> windows::core::Result<()> {
@@ -1527,27 +1575,6 @@ mod tests {
             std::fs::write(&f, "x").unwrap();
             ops.push(op("delete", &f, &root, ""));
         }
-        // What goes to the bin besides plain files: one kind at a time, to see which one Windows refuses.
-        for (what, dir) in [("junction", root.join("k1")), ("read-only", root.join("k2")), ("long path", root.join("k3"))] {
-            std::fs::create_dir_all(&dir).unwrap();
-            match what {
-                "junction" => { std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(dir.join("l")).arg(&keep).output().unwrap(); }
-                "read-only" => {
-                    std::fs::write(dir.join("r.txt"), "x").unwrap();
-                    let mut p = std::fs::metadata(dir.join("r.txt")).unwrap().permissions();
-                    p.set_readonly(true);
-                    std::fs::set_permissions(dir.join("r.txt"), p).unwrap();
-                }
-                _ => {
-                    let mut d = dir.clone();
-                    for _ in 0..4 { d.push("a".repeat(40)); }
-                    std::fs::create_dir_all(&d).unwrap();
-                    std::fs::write(d.join("1234.txt"), "x").unwrap();
-                }
-            }
-            let r = go(&[op("delete", &dir, &root, "")], true);
-            println!("to the bin, {what}: {:?} {:?} gone {}", r.failed.iter().map(|f| f.why.clone()).collect::<Vec<_>>(), r.no_bin, !dir.exists());
-        }
         let r = go(&ops, true);
         assert!(r.failed.is_empty() && r.no_bin.is_none(), "{:?} {:?}", r.failed.iter().map(|f| (&f.path, &f.why)).take(5).collect::<Vec<_>>(), r.no_bin);
         let parts = std::sync::atomic::AtomicUsize::new(0);
@@ -1556,6 +1583,8 @@ mod tests {
             parts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         });
         let first = time.elapsed();
+        let t = list.iter().find(|t| t.n == "tree").expect("the folder with a read-only file is in the bin");
+        assert!(std::fs::metadata(Path::new(&t.rid).join("locked.txt")).unwrap().permissions().readonly(), "the mark is back");
         assert!(list.len() >= 1501 && parts.into_inner() >= 1, "{}", list.len());
         let time = std::time::Instant::now();
         assert_eq!(bin().len(), list.len());
@@ -1570,38 +1599,6 @@ mod tests {
         assert!(*last.lock().unwrap() > 0.5);
         assert_eq!(std::fs::read_to_string(keep.join("safe.txt")).unwrap(), "safe");
         let _ = std::fs::remove_dir_all(&root);
-    }
-    #[test]
-    fn zz_probe_read_only() {
-        let _one = BIN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let base = FOF_NOCONFIRMMKDIR | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
-        let bin = FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
-        let full = base | bin | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
-        let root = PathBuf::from(std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().trim_start_matches(r"\\?\")).join("space-probe");
-        let _ = std::fs::remove_dir_all(&root);
-        std::thread::spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            for (i, (name, flags)) in [("full", full), ("full+rename", full | FOF_RENAMEONCOLLISION), ("no elevation", full & !FOFX_SHOWELEVATIONPROMPT), ("only bin", base | bin), ("allowundo only", base | FOF_ALLOWUNDO), ("recycle only", base | FOFX_RECYCLEONDELETE), ("undo record", base | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE), ("nuke warning", base | bin | FOF_WANTNUKEWARNING), ("for good", base), ("for good full", base | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT)].into_iter().enumerate() {
-                for kind in ["file inside", "file", "dir attr"] {
-                    let d = root.join(format!("{i}{}", kind.replace(' ', "")));
-                    std::fs::create_dir_all(&d).unwrap();
-                    let f = d.join("r.txt");
-                    std::fs::write(&f, "x").unwrap();
-                    let ro = if kind == "dir attr" { &d } else { &f };
-                    let _ = std::process::Command::new("attrib").arg("+r").arg(ro).output();
-                    let what = if kind == "file" { &f } else { &d };
-                    let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap();
-                    op.SetOperationFlags(flags).unwrap();
-                    let it: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(what.to_string_lossy().as_ref()), None).unwrap();
-                    op.DeleteItem(&it, None).unwrap();
-                    let r = op.PerformOperations();
-                    println!("probe {name}, {kind}: {:?} gone {}", r.map_err(|e| e.code()), !what.exists());
-                }
-            }
-            CoUninitialize();
-        })
-        .join()
-        .unwrap();
     }
     #[test]
     fn typed_places() {
