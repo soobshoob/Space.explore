@@ -81,7 +81,7 @@ bar = "(()=>{const e=document.querySelector('#upd:not([inert])');return e?e.inne
 folders = "__gc.S.panels.map(p=>p.tabs[p.ti].path).join('|')"
 invoke = "([c,a])=>window.__TAURI__.core.invoke(c,a).then(r=>'ok '+JSON.stringify(r),e=>'err '+e)"
 
-subprocess.run([str(SETUP[OLD]), "/S", f"/D={APPDIR}"], check=True)
+subprocess.run(f'"{SETUP[OLD]}" /S /D={APPDIR}', check=True)   # NSIS wants /D last and without quotes
 ok("installed", EXE.exists() and installed() == OLD)
 subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "SpaceExplore", "/d", f'"{EXE}" --hidden', "/f"], check=True, capture_output=True)
 

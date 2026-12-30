@@ -24,7 +24,7 @@
 
 Це персональна програма: її розробку виконував ШІ. Користуватися й переробляти можна безкоштовно, продавати не можна. Навіщо так — у [ліцензії](LICENSE.uk.md). Код відкритий для перегляду й змін (source available).
 
-**Стан:** версія 0.5.2, рання. Збирається з Linux; на Windows працює, але частину останніх змін і встановлювач перевірено лише збиранням та в браузері.
+**Стан:** версія 0.6.0, рання. Операції з файлами, кошик і оновлення перевіряються тестами на справжній Windows; решту інтерфейсу — у браузері.
 
 ### Встановлення
 
@@ -36,7 +36,9 @@
 
 **Без встановлення:** завантажте `SpaceExplore-<версія>-portable.zip`, розпакуйте в окрему теку й запустіть `SpaceExplore.exe`.
 
-**Оновлення:** запустіть встановлювач новішої версії поверх старої або скористайтеся «Параметри» → «Про програму» → «Перевірити». Налаштування зберігаються.
+**Оновлення:** коли вийде нова версія, вгорі зʼявиться повідомлення з кнопкою «Оновити». Програма завантажить встановлювач із цієї сторінки, перевірить його, встановить нову версію поверх старої, видалить встановлювач і відкриється знову з тими самими папками. Перевірити самому: «Параметри» → «Про програму» → «Перевірити оновлення». Можна й просто запустити новий встановлювач поверх старої версії. Налаштування зберігаються.
+
+Для цього програма раз на добу запитує в GitHub номер останнього випуску. Про вас і ваші файли нічого не надсилається; GitHub, як і будь-який сайт, бачить вашу IP-адресу. Вимкнути: «Параметри» → «Про програму» → «Повідомляти про оновлення». Копія з архіву лише відкриває сторінку завантаження.
 
 **Видалення:** «Програми» Windows. Воно також повертає Провіднику папки та Win E, якщо ви їх перемикали.
 
@@ -98,7 +100,7 @@ The logic and keys of Total Commander, the look of the Space family (next to [Sp
 
 This is a personal program: AI did the development. Using and reshaping it is free of charge, selling it is not allowed. The reasons are in the [license](LICENSE.md). The project is source available.
 
-**Status:** version 0.5.2, early. Built from Linux; it works on Windows, but some of the latest changes and the installer were checked by building and in a browser only.
+**Status:** version 0.6.0, early. File operations, the Recycle Bin and updates are tested on real Windows; the rest of the interface in a browser.
 
 ### Install
 
@@ -110,7 +112,9 @@ Free of charge, no registration, no administrator rights. You need Windows 10 or
 
 **Without installing:** download `SpaceExplore-<version>-portable.zip`, unpack it into a folder of its own and run `SpaceExplore.exe`.
 
-**Update:** run the installer of a newer version over the old one, or use Settings → About → Check. Your settings are kept.
+**Update:** when a new version is out, a notice with the **Update** button comes up at the top. The app downloads the installer from this page, checks it, puts the new version over the old one, deletes the installer and opens again with the same folders. To look yourself: Settings → About → Check for updates. You can also run a newer installer over the old version. Your settings are kept.
+
+For this the app asks GitHub once a day for the number of the latest release. Nothing about you or your files is sent; like any website, GitHub sees your IP address. To turn it off: Settings → About → Tell me about updates. A portable copy only opens the download page.
 
 **Uninstall:** Windows "Apps". It also gives folders and Win E back to File Explorer if you had switched them.
 
