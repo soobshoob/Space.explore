@@ -3,8 +3,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
+mod mft;
 mod shell;
+mod space;
 mod update;
+mod usage;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -270,6 +273,90 @@ async fn trash_empty(app: AppHandle, window: WebviewWindow, id: u32) -> R<usize>
     .await;
     OPS.lock().unwrap().retain(|(i, _)| *i != id);
     done
+}
+
+// ───── analysis of a drive, see space.rs ─────
+#[tauri::command]
+async fn usage_open(root: String, fresh: bool) -> R<space::Summary> {
+    blocking(move || shell::with_com(|| space::open(&root, fresh))).await
+}
+#[tauri::command]
+fn usage_progress() -> u64 {
+    space::SEEN.load(Ordering::Relaxed)
+}
+#[tauri::command]
+async fn usage_exact(window: WebviewWindow, roots: Vec<String>) -> R<Vec<String>> {
+    let h = hwnd(&window);
+    blocking(move || shell::with_com(|| space::exact(h, &roots))).await
+}
+#[tauri::command]
+async fn usage_view(root: String, node: u32, max: usize) -> R<usage::View> {
+    blocking(move || space::with(&root, |t| t.view(node, max))).await
+}
+/// The node of a path; none if it is not on this map.
+#[tauri::command]
+async fn usage_find(root: String, path: String) -> R<Option<u32>> {
+    blocking(move || space::with(&root, |t| t.find(&path))).await
+}
+#[tauri::command]
+async fn usage_path(root: String, node: u32) -> R<String> {
+    blocking(move || space::with(&root, |t| t.path(t.valid(node)))).await
+}
+#[tauri::command]
+async fn usage_lists(root: String, node: u32) -> R<usage::Lists> {
+    blocking(move || space::with(&root, |t| t.lists(node))).await
+}
+#[tauri::command]
+async fn usage_types(root: String, node: u32) -> R<Vec<usage::Kind>> {
+    blocking(move || space::with(&root, |t| t.types(node))).await
+}
+#[tauri::command]
+async fn usage_advice(root: String) -> R<space::Advices> {
+    blocking(move || shell::with_com(|| space::advice(&root))).await
+}
+/// Cleaning is a file operation like the others: it has progress, can be stopped, and the app does not close meanwhile.
+#[tauri::command]
+async fn usage_clean(app: AppHandle, window: WebviewWindow, id: u32, root: String, ids: Vec<String>, size: u64) -> R<space::Cleaned> {
+    let h = hwnd(&window);
+    let state = std::sync::Arc::new(shell::OpState::default());
+    OPS.lock().unwrap().push((id, state.clone()));
+    let done = blocking(move || {
+        let last = Mutex::new((std::time::Instant::now(), 0u64));
+        shell::with_com(|| {
+            space::clean(h, &root, &ids, &state.cancel, &|n, path| {
+                let mut l = last.lock().unwrap();
+                l.1 += n;
+                if l.0.elapsed().as_millis() >= 80 {
+                    l.0 = std::time::Instant::now();
+                    let _ = app.emit("op-progress", OpProgress { id, part: (l.1 as f64 / size.max(1) as f64).min(1.0), path: path.to_string_lossy().into_owned() });
+                }
+            })
+        })
+    })
+    .await;
+    OPS.lock().unwrap().retain(|(i, _)| *i != id);
+    done
+}
+#[tauri::command]
+async fn usage_gone(root: String, paths: Vec<String>) -> R<()> {
+    blocking(move || space::gone(&root, &paths)).await
+}
+#[tauri::command]
+async fn usage_redirect(id: String, from: String, to: String) -> R<()> {
+    blocking(move || shell::with_com(|| space::redirect(&id, &from, &to))).await
+}
+#[tauri::command]
+async fn usage_link(from: String, to: String) -> R<()> {
+    blocking(move || space::link(&from, &to)).await
+}
+#[tauri::command]
+async fn usage_sleep_off(window: WebviewWindow) -> R<()> {
+    let h = hwnd(&window);
+    blocking(move || shell::with_com(|| space::sleep_off(h))).await
+}
+#[tauri::command]
+fn usage_drop() {
+    space::drop_all();
 }
 
 // ───── state, window, tray ─────
@@ -621,6 +708,11 @@ fn app_about() -> About {
 }
 
 fn main() {
+    // Started as administrator by the app itself for one task: it does it and ends.
+    if space::helper(&std::env::args().collect::<Vec<_>>()) {
+        return;
+    }
+    let _ = core::REAL_SIZE.set(shell::real_size);
     shell::replace_older();
     let args: Vec<String> = std::env::args().collect();
     // Only one copy runs: a later launch passes its command line to it and ends here.
@@ -652,7 +744,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
             rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
-            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, desk_can_pin, desk_pin, shell_verb, drag_out
+            save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, usage_open, usage_progress, usage_exact, usage_view, usage_find, usage_path, usage_lists, usage_types, usage_advice, usage_clean, usage_gone, usage_redirect, usage_link, usage_sleep_off, usage_drop, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));

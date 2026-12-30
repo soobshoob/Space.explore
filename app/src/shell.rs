@@ -85,6 +85,70 @@ pub fn my_sid() -> Option<String> {
     }
 }
 
+/// Size and free space of a drive ("C:\\").
+pub fn disk_space(root: &str) -> (u64, u64) {
+    let (mut total, mut free) = (0u64, 0u64);
+    unsafe {
+        let _ = GetDiskFreeSpaceExW(&HSTRING::from(root), None, Some(&mut total), Some(&mut free));
+    }
+    (total, free)
+}
+/// Another fixed drive with the most free space, to move things to. Cloud drives show up as fixed ones too, but are not NTFS.
+pub fn roomiest(not: &str) -> Option<(String, u64)> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask >> i & 1 == 1)
+        .map(|i| format!("{}:\\", (b'A' + i) as char))
+        .filter(|r| !not.to_uppercase().starts_with(&r[..2]) && unsafe { GetDriveTypeW(&HSTRING::from(r.as_str())) } == 3)
+        .filter(|r| {
+            let mut fs = [0u16; 32];
+            let ok = unsafe { GetVolumeInformationW(&HSTRING::from(r.as_str()), None, None, None, None, Some(&mut fs)) }.is_ok();
+            let fs = String::from_utf16_lossy(&fs[..fs.iter().position(|&c| c == 0).unwrap_or(0)]);
+            ok && (fs == "NTFS" || fs == "ReFS")
+        })
+        .map(|r| {
+            let free = disk_space(&r).1;
+            (r, free)
+        })
+        .max_by_key(|x| x.1)
+}
+/// The space a compressed or sparse file really takes.
+pub fn real_size(p: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+    let mut high = 0u32;
+    let low = unsafe { GetCompressedFileSizeW(&HSTRING::from(p.as_os_str()), Some(&mut high)) };
+    (low != u32::MAX || high != 0).then_some((high as u64) << 32 | low as u64)
+}
+/// Folders where installed programs live, in lowercase, as Windows keeps them in its list of programs.
+pub fn program_folders() -> Vec<String> {
+    use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ};
+    let mut out = Vec::new();
+    for (root, key) in [(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"), (HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"), (HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")] {
+        unsafe {
+            let mut h = HKEY::default();
+            if RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut h).is_err() {
+                continue;
+            }
+            for i in 0.. {
+                let mut name = [0u16; 260];
+                let mut len = name.len() as u32;
+                if RegEnumKeyExW(h, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                    break;
+                }
+                let name = String::from_utf16_lossy(&name[..len as usize]);
+                if let Some(p) = reg_read(root, &format!("{key}\\{name}"), Some("InstallLocation")) {
+                    let p = p.trim_matches('"').trim_end_matches('\\').to_lowercase();
+                    if p.len() > 3 {
+                        out.push(p);
+                    }
+                }
+            }
+            let _ = RegCloseKey(h);
+        }
+    }
+    out
+}
+
 #[derive(Serialize)]
 pub struct Place {
     pub name: String,

@@ -291,13 +291,24 @@ pub fn rename_many(pairs: &[(String, String)]) -> Vec<String> {
 // ───── name index for instant search ─────
 // All file names sit in one string separated by newlines: a search is a single pass over memory.
 pub struct Index {
-    dirs: Vec<String>,
+    pub dirs: Vec<String>,
     names: String,   // as on disk
     lower: String,   // lowercase, the one we search
     off_n: Vec<u32>, // start of each name in names; the end comes last
     off_l: Vec<u32>, // start of each name in lower; the end comes last
-    parent: Vec<u32>,
-    is_dir: Vec<bool>,
+    pub parent: Vec<u32>,
+    pub is_dir: Vec<bool>,
+    pub units: Vec<u32>, // the space it takes, in 4 KB; a folder has one only if its contents are not in the index
+}
+/// The space a compressed or sparse file really takes; set by the Windows part.
+pub static REAL_SIZE: std::sync::OnceLock<fn(&Path) -> Option<u64>> = std::sync::OnceLock::new();
+fn units(path: impl FnOnce() -> PathBuf, a: u32, size: u64) -> u32 {
+    // Files that live in the cloud take nothing here until they are opened; the smallest sit inside the file table.
+    if a & (0x1000 | 0x40000 | 0x400000) != 0 || size <= 600 {
+        return 0;
+    }
+    let real = if a & (0x200 | 0x800) != 0 && size > 1 << 20 { REAL_SIZE.get().and_then(|f| f(&path())).unwrap_or(size) } else { size };
+    real.div_ceil(4096).min(u32::MAX as u64) as u32
 }
 pub static INDEX: std::sync::RwLock<Option<std::sync::Arc<Index>>> = std::sync::RwLock::new(None);
 pub static INDEX_BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -308,19 +319,24 @@ impl Index {
     pub fn len(&self) -> usize {
         self.parent.len()
     }
-    /// Walks the roots on several threads and builds the index.
-    pub fn build(roots: &[String]) -> Index {
-        INDEX_SEEN.store(0, Ordering::Relaxed);
-        let queue = Mutex::new(roots.iter().map(PathBuf::from).collect::<Vec<_>>());
+    pub fn name(&self, i: usize) -> &str {
+        &self.names[self.off_n[i] as usize..self.off_n[i + 1] as usize - 1]
+    }
+    /// Walks the roots on several threads and builds the index. Someone waits for an `urgent` one: it does not give way to others.
+    pub fn build(roots: &[String], urgent: bool, seen: &AtomicU64) -> Index {
+        seen.store(0, Ordering::Relaxed);
+        // A folder that search skips is still walked, for its size alone: that goes to the counter it carries.
+        type Sum = std::sync::Arc<AtomicU64>;
+        let queue = Mutex::new(roots.iter().map(|r| (PathBuf::from(r), None::<Sum>)).collect::<Vec<_>>());
         let busy = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 12);
-        let parts: Vec<Vec<(String, Vec<(String, bool)>)>> = std::thread::scope(|sc| {
+        let parts: Vec<Vec<(String, Vec<(String, bool, u32, Option<Sum>)>)>> = std::thread::scope(|sc| {
             let handles: Vec<_> = (0..threads)
                 .map(|_| {
                     sc.spawn(|| {
                         let mut out = Vec::new();
                         loop {
-                            while FOREGROUND.load(Ordering::Relaxed) > 0 {
+                            while !urgent && FOREGROUND.load(Ordering::Relaxed) > 0 {
                                 std::thread::sleep(std::time::Duration::from_millis(15));
                             }
                             let next = {
@@ -331,7 +347,7 @@ impl Index {
                                 }
                                 p
                             };
-                            let Some(dir) = next else {
+                            let Some((dir, sum)) = next else {
                                 if busy.load(Ordering::SeqCst) == 0 {
                                     return out;
                                 }
@@ -343,16 +359,26 @@ impl Index {
                             if let Ok(rd) = fs::read_dir(&dir) {
                                 for ent in rd.flatten() {
                                     let Ok(md) = ent.metadata() else { continue };
-                                    let (a, _, _) = meta(&md);
-                                    let name = ent.file_name().to_string_lossy().into_owned();
+                                    let (a, size, _) = meta(&md);
                                     let d = a & ATTR_DIR != 0;
-                                    if d && a & ATTR_REPARSE == 0 && !SKIP_DIRS.contains(&name.to_lowercase().as_str()) {
-                                        sub.push(ent.path());
+                                    let take = if d { 0 } else { units(|| ent.path(), a, size) };
+                                    let enter = d && a & ATTR_REPARSE == 0;
+                                    if let Some(sum) = &sum {
+                                        sum.fetch_add(take as u64, Ordering::Relaxed);
+                                        if enter {
+                                            sub.push((ent.path(), Some(sum.clone())));
+                                        }
+                                        continue;
                                     }
-                                    items.push((name, d));
+                                    let name = ent.file_name().to_string_lossy().into_owned();
+                                    let apart = (enter && SKIP_DIRS.contains(&name.to_lowercase().as_str())).then(Sum::default);
+                                    if enter {
+                                        sub.push((ent.path(), apart.clone()));
+                                    }
+                                    items.push((name, d, take, apart));
                                 }
                             }
-                            INDEX_SEEN.fetch_add(items.len() as u64, Ordering::Relaxed);
+                            seen.fetch_add(items.len() as u64, Ordering::Relaxed);
                             if !items.is_empty() {
                                 out.push((dir.to_string_lossy().into_owned(), items));
                             }
@@ -367,11 +393,11 @@ impl Index {
             handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
         });
         let total: usize = parts.iter().flatten().map(|(_, v)| v.len()).sum();
-        let mut ix = Index { dirs: Vec::new(), names: String::new(), lower: String::new(), off_n: Vec::with_capacity(total + 1), off_l: Vec::with_capacity(total + 1), parent: Vec::with_capacity(total), is_dir: Vec::with_capacity(total) };
+        let mut ix = Index { dirs: Vec::new(), names: String::new(), lower: String::new(), off_n: Vec::with_capacity(total + 1), off_l: Vec::with_capacity(total + 1), parent: Vec::with_capacity(total), is_dir: Vec::with_capacity(total), units: Vec::with_capacity(total) };
         for (dir, items) in parts.into_iter().flatten() {
             let id = ix.dirs.len() as u32;
             ix.dirs.push(dir);
-            for (name, d) in items {
+            for (name, d, take, apart) in items {
                 ix.off_n.push(ix.names.len() as u32);
                 ix.off_l.push(ix.lower.len() as u32);
                 ix.lower.push_str(&name.to_lowercase());
@@ -380,6 +406,7 @@ impl Index {
                 ix.names.push('\n');
                 ix.parent.push(id);
                 ix.is_dir.push(d);
+                ix.units.push(apart.map(|s| s.load(Ordering::Relaxed).min(u32::MAX as u64) as u32).unwrap_or(take));
             }
         }
         ix.off_n.push(ix.names.len() as u32);
@@ -438,7 +465,7 @@ pub fn rebuild_index(roots: &[String]) {
     if INDEX_BUILDING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let ix = Index::build(roots);
+    let ix = Index::build(roots, false, &INDEX_SEEN);
     *INDEX.write().unwrap() = Some(std::sync::Arc::new(ix));
     INDEX_BUILDING.store(false, Ordering::SeqCst);
 }
@@ -830,7 +857,7 @@ mod tests {
         assert!(read_text(&d.join("a/b/two.md").to_string_lossy(), 100).unwrap().binary);
         fs::create_dir_all(d.join("c/Глибоко")).unwrap();
         fs::write(d.join("c/Глибоко/Звіт Березень.PDF"), b"x").unwrap();
-        let ix = Index::build(&[p.clone()]);
+        let ix = Index::build(&[p.clone()], true, &INDEX_SEEN);
         assert_eq!(ix.len(), 7);
         assert_eq!(ix.search("звіт", None, 10).len(), 1);
         assert_eq!(ix.search("берез зві", None, 10)[0].n, "Звіт Березень.PDF");
