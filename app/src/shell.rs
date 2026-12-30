@@ -59,6 +59,32 @@ pub fn drives() -> Vec<Drive> {
     out
 }
 
+/// The drives that can have a Recycle Bin. Unlike drives() it asks nothing of network and cloud drives, which may answer slowly.
+pub fn bin_roots() -> Vec<String> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| mask >> i & 1 == 1).map(|i| format!("{}:\\", (b'A' + i) as char)).filter(|r| matches!(unsafe { GetDriveTypeW(&HSTRING::from(r.as_str())) }, 2 | 3)).collect()
+}
+/// The user's own SID, which is the name of their folder in the Recycle Bin.
+pub fn my_sid() -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let mut buf = [0u64; 32];
+        let mut len = 0u32;
+        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as _), 256, &mut len);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let mut text = windows::core::PWSTR::null();
+        ConvertSidToStringSidW((*(buf.as_ptr() as *const TOKEN_USER)).User.Sid, &mut text).ok()?;
+        let sid = text.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(text.0 as _)));
+        sid
+    }
+}
+
 #[derive(Serialize)]
 pub struct Place {
     pub name: String,
@@ -1426,12 +1452,13 @@ mod tests {
         std::thread::spawn(move || file_op(0, &ops, recycle, &[], Default::default(), std::sync::Arc::new(|_, _| {}))).join().unwrap().unwrap()
     }
     fn bin() -> Vec<crate::core::Trashed> {
-        let roots: Vec<String> = drives().into_iter().filter(|d| d.kind == 3 && d.total > 0).map(|d| format!("{}\\", d.letter)).collect();
-        crate::core::trash_list(&roots)
+        crate::core::trash_list(&bin_roots(), my_sid().as_deref(), &|_| {})
     }
-    /// One test, so that the steps do not disturb each other: they share the Recycle Bin.
+    /// Tests that use the Recycle Bin go one after another.
+    static BIN_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[test]
     fn operations_report_what_undo_needs_and_the_bin_empties() {
+        let _one = BIN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\")).join(format!("space-test-{}", std::process::id()));
         let (a, b) = (root.join("a"), root.join("b"));
@@ -1470,6 +1497,56 @@ mod tests {
         assert!(hit(bin()).is_some());
         empty_bin(0);
         assert_eq!(bin().len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// Many files, a read-only one, a long path and a junction whose target must stay.
+    #[test]
+    fn the_bin_is_cleared_fast_and_only_the_bin() {
+        let _one = BIN_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = PathBuf::from(std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().trim_start_matches(r"\\?\")).join(format!("space-clear-{}", std::process::id()));
+        let (keep, tree) = (root.join("keep"), root.join("tree"));
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("safe.txt"), "safe").unwrap();
+        std::fs::create_dir_all(&tree).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(tree.join("link")).arg(&keep).output().unwrap().status.success());
+        std::fs::write(tree.join("locked.txt"), "x").unwrap();
+        let mut p = std::fs::metadata(tree.join("locked.txt")).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(tree.join("locked.txt"), p).unwrap();
+        let mut deep = tree.clone();
+        for _ in 0..4 {
+            deep.push("a".repeat(40));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        for i in 0..3000 {
+            std::fs::write(deep.join(format!("{i}.txt")), "x").unwrap();
+        }
+        let mut ops = vec![op("delete", &tree, &root, "")];
+        for i in 0..1500 {
+            let f = root.join(format!("f{i}.txt"));
+            std::fs::write(&f, "x").unwrap();
+            ops.push(op("delete", &f, &root, ""));
+        }
+        assert!(go(&ops, true).failed.is_empty());
+        let parts = std::sync::atomic::AtomicUsize::new(0);
+        let time = std::time::Instant::now();
+        let list = crate::core::trash_list(&bin_roots(), my_sid().as_deref(), &|_| {
+            parts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        let first = time.elapsed();
+        assert!(list.len() >= 1501 && parts.into_inner() >= 1, "{}", list.len());
+        let time = std::time::Instant::now();
+        assert_eq!(bin().len(), list.len());
+        println!("bin of {}: first {first:?}, again {:?}", list.len(), time.elapsed());
+        let (time, last) = (std::time::Instant::now(), std::sync::Mutex::new(0.0f64));
+        let left = crate::core::trash_clear(&list, &Default::default(), &|part, _| {
+            let mut l = last.lock().unwrap();
+            *l = l.max(part);
+        });
+        println!("cleared in {:?}", time.elapsed());
+        assert_eq!((left, bin().len()), (0, 0));
+        assert!(*last.lock().unwrap() > 0.5);
+        assert_eq!(std::fs::read_to_string(keep.join("safe.txt")).unwrap(), "safe");
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]

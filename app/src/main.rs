@@ -227,12 +227,13 @@ fn drag_out(app: AppHandle, window: WebviewWindow, paths: Vec<String>) -> R<()> 
 }
 
 // ───── Recycle Bin ─────
+/// The list comes in parts while it is read ("trash-part", the newest first) and whole at the end.
 #[tauri::command]
-async fn trash_list() -> R<Vec<core::Trashed>> {
-    blocking(|| {
-        // Only drives that answer: an empty card reader has no size and would only cost a timeout.
-        let roots: Vec<String> = shell::drives().into_iter().filter(|d| (d.kind == 2 || d.kind == 3) && d.total > 0).map(|d| format!("{}\\", d.letter)).collect();
-        Ok(core::trash_list(&roots))
+async fn trash_list(app: AppHandle) -> R<Vec<core::Trashed>> {
+    blocking(move || {
+        Ok(core::trash_list(&shell::bin_roots(), shell::my_sid().as_deref(), &|part| {
+            let _ = app.emit("trash-part", part);
+        }))
     })
     .await
 }
@@ -244,14 +245,31 @@ async fn trash_forget(rids: Vec<String>) -> R<()> {
     })
     .await
 }
+/// Empties the bin with progress like any other file operation. Returns how many items were left.
 #[tauri::command]
-async fn trash_empty(window: WebviewWindow) -> R<()> {
+async fn trash_empty(app: AppHandle, window: WebviewWindow, id: u32) -> R<usize> {
     let h = hwnd(&window);
-    blocking(move || {
-        shell::empty_bin(h);
-        Ok(())
+    let state = std::sync::Arc::new(shell::OpState::default());
+    OPS.lock().unwrap().push((id, state.clone()));
+    let done = blocking(move || {
+        let last = std::sync::Mutex::new((std::time::Instant::now(), 0f64));
+        let list = core::trash_list(&shell::bin_roots(), shell::my_sid().as_deref(), &|_| {});
+        let left = core::trash_clear(&list, &state.cancel, &|part, path| {
+            let mut l = last.lock().unwrap();
+            if l.0.elapsed().as_millis() >= 80 {
+                *l = (std::time::Instant::now(), part.max(l.1));
+                let _ = app.emit("op-progress", OpProgress { id, part: l.1, path: path.to_string() });
+            }
+        });
+        // Windows takes care of what is left, of remains without a record, and of the icon on the desktop.
+        if !state.cancel.load(Ordering::Relaxed) {
+            shell::empty_bin(h);
+        }
+        Ok(left)
     })
-    .await
+    .await;
+    OPS.lock().unwrap().retain(|(i, _)| *i != id);
+    done
 }
 
 // ───── state, window, tray ─────
@@ -697,6 +715,10 @@ fn main() {
             .build(app)?;
 
             // Name index: built in the background at startup and refreshed every 20 minutes.
+            // The Recycle Bin is read before that, so it opens at once later.
+            std::thread::spawn(|| {
+                core::trash_list(&shell::bin_roots(), shell::my_sid().as_deref(), &|_| {});
+            });
             std::thread::spawn(|| loop {
                 core::rebuild_index(&index_roots());
                 std::thread::sleep(std::time::Duration::from_secs(20 * 60));

@@ -365,12 +365,12 @@ const PLACE_NAMES = { home: ['Домівка', 'Home'], desk: ['Робочий �
 const SECT = { hot: L(26), places: L(27), drives: L(28), rdirs: L(29), rfiles: L(30) };
 function renderSide(flip) {
   const box = $('#side'), before = flip ? new Map($$('.ss', box).map(x => [x.dataset.sec, x.getBoundingClientRect().top])) : null;
-  const cur = A().path.toLowerCase(), it = (path, label, icon, extra = '', rm = '') => `<button class="si${path.toLowerCase() === cur ? ' on' : ''}" data-go="${esc(path)}" title="${esc(path)}">${icon}<span>${esc(label)}</span>${extra}${rm}</button>`;
+  const mode = A().mode, cur = mode ? '' : A().path.toLowerCase(), it = (path, label, icon, extra = '', rm = '') => `<button class="si${path.toLowerCase() === cur ? ' on' : ''}" data-go="${esc(path)}" title="${esc(path)}">${icon}<span>${esc(label)}</span>${extra}${rm}</button>`;
   const fi = path => { const c = S.colors[path.toLowerCase()]; return c ? ic('folder', 16, COLORS[c]) : ic('folder'); }, gone = new Set(S.side.places);
   const body = {
     hot: () => S.hot.map((p, i) => it(p, base(p), fi(p), '', `<i class="rm" data-hotrm="${i}">${ic('x', 11)}</i>`)).join('') || L(31),
-    places: () => PLACES.filter(x => !gone.has(x.path)).map(x => it(x.path, (PLACE_NAMES[x.icon] || [x.name, x.name])[LANG === 'en' ? 1 : 0], ic(x.icon), '', `<i class="rm" data-plrm="${esc(x.path)}">${ic('x', 11)}</i>`)).join('') + (gone.has('trash') ? '' : `<button class="si" data-trash>${ic('trash')}<span>${L(32)}</span><i class="rm" data-plrm="trash">${ic('x', 11)}</i></button>`),
-    drives: () => DRIVES.map(d => { const used = d.total ? 1 - d.free / d.total : 0; return `<button class="si drv2${driveOf(A().path) === d.letter ? ' on' : ''}" data-go="${d.letter}\\"><div>${ic(d.kind === 2 ? 'usb' : d.kind === 4 ? 'net' : 'drive')}<span>${esc(d.label || L(33))} (${d.letter})</span><small>${d.total ? fsize(d.free) : ''}</small></div>${d.total ? `<u><i class="${used > .9 ? 'full' : ''}" style="width:${(used * 100).toFixed(1)}%"></i></u>` : ''}</button>`; }).join(''),
+    places: () => PLACES.filter(x => !gone.has(x.path)).map(x => it(x.path, (PLACE_NAMES[x.icon] || [x.name, x.name])[LANG === 'en' ? 1 : 0], ic(x.icon), '', `<i class="rm" data-plrm="${esc(x.path)}">${ic('x', 11)}</i>`)).join('') + (gone.has('trash') ? '' : `<button class="si${mode === 'trash' ? ' on' : ''}" data-trash>${ic('trash')}<span>${L(32)}</span><i class="rm" data-plrm="trash">${ic('x', 11)}</i></button>`),
+    drives: () => DRIVES.map(d => { const used = d.total ? 1 - d.free / d.total : 0; return `<button class="si drv2${!mode && driveOf(A().path) === d.letter ? ' on' : ''}" data-go="${d.letter}\\"><div>${ic(d.kind === 2 ? 'usb' : d.kind === 4 ? 'net' : 'drive')}<span>${esc(d.label || L(33))} (${d.letter})</span><small>${d.total ? fsize(d.free) : ''}</small></div>${d.total ? `<u><i class="${used > .9 ? 'full' : ''}" style="width:${(used * 100).toFixed(1)}%"></i></u>` : ''}</button>`; }).join(''),
     // folders with the same name are told apart by the folder they are in
     rdirs: () => { const list = S.recent.dirs.slice(0, 7), n = {}; list.forEach(p => { const k = base(p).toLowerCase(); n[k] = (n[k] || 0) + 1; });
       return list.map(p => it(p, base(p), fi(p), n[base(p).toLowerCase()] > 1 ? `<em>${esc(base(parent(p)) || parent(p))}</em>` : '')).join(''); },
@@ -636,7 +636,7 @@ let TRASH = null;   // the last list read: shown at once on the next opening, th
 async function trash(p = S.act) {
   const t = tabOf(p), t0 = performance.now();
   Object.assign(t, { virt: TRASH || [], mode: 'trash', cur: 0, top: 0, anim: true, busy: true }); const id = ++t.lid; t.sel.clear(); $$('.panel')[p]._tab = null; if (S.cfg.perDir) useLook(t); else if (t.sort.k === 'name') t.sort = { k: 'date', d: -1 };
-  build(t); qsClose(); renderPanel(p); renderQV();
+  build(t); qsClose(); renderPanel(p); renderSide(); renderQV();
   let v; try { v = await api.call('trash_list'); } catch (er) { t.busy = false; return fail(er); }
   TRASH = v; if (t.lid !== id || t.mode !== 'trash') return; t.busy = false; t.virt = v; build(t); if (tabOf(p) === t) { renderPanel(p); renderQV(); }
   const sec = (performance.now() - t0) / 1000; if (sec > 2) island(`${L(32)}: ${sec.toFixed(1)} ${LANG === 'en' ? 's' : 'с'}`);
@@ -647,18 +647,18 @@ async function trashRestore() {
   const done = await fop(src.map(e => ({ kind: 'move', src: e.rid, dst: e.p, name: e.n })));
   api.call('trash_forget', { rids: src.map(e => e.rid) }).catch(() => {}); if (done) island(L(315) + src.length); 
 }
-/* Empties the bin on all drives, then looks again: what Windows left behind is deleted file by file, and what still remains is said. */
+/* Empties the bin on all drives with progress, then looks again and says what still remains. */
 async function trashEmpty() {
-  let v; try { v = await api.call('trash_list'); } catch (er) { return fail(er); }
+  const t = A(); let v = t.mode === 'trash' && !t.busy ? TRASH : null;   // the list on the screen is enough for the question
+  if (!v) { try { v = await api.call('trash_list'); } catch (er) { return fail(er); } }
   if (!v.length) return island(T('Кошик уже порожній', 'The Recycle Bin is already empty'));
-  const size = v.reduce((n, e) => n + (e.s || 0), 0);
+  const sum = l => l.reduce((n, e) => n + (e.s || 0), 0), size = sum(v);
   dlg({ title: T('Очистити кошик?', 'Empty the Recycle Bin?'), ok: T('Очистити', 'Empty'), html: `<div style="opacity:.75">${objs(v.length)} · ${fsize(size)}. ${T('Файли буде видалено назавжди, на всіх дисках.', 'The files are deleted for good, on all drives.')}</div>`, onOk() { (async () => {
-    const card = opCard(++opN, T('Очищаю кошик', 'Emptying the Recycle Bin'), v.length); let left = [];
-    try { await api.call('trash_empty'); left = await api.call('trash_list'); } catch (er) { fail(er); } finally { card.close(); }
-    if (left.length) { await fop(left.map(e => ({ kind: 'delete', src: e.rid })), { recycle: false }); await api.call('trash_forget', { rids: left.map(e => e.rid) }).catch(() => {}); left = await api.call('trash_list').catch(() => []); }
+    const id = ++opN, card = opCard(id, T('Очищаю кошик', 'Emptying the Recycle Bin'), v.length); let left = v, bad = 0;
+    try { bad = await api.call('trash_empty', { id }); left = await api.call('trash_list'); } catch (er) { fail(er); } finally { card.close(); }
     TRASH = left; UNDO.splice(0, UNDO.length, ...UNDO.filter(u => u.kind !== 'delete'));
-    await Promise.all([reload(0), reload(1)]); refreshDrives();
-    island(left.length ? T(`Не вдалося видалити: ${left.length}`, `Could not be deleted: ${left.length}`) : T(`Кошик порожній, звільнено ${fsize(size)}`, `The Recycle Bin is empty, ${fsize(size)} freed`));
+    await Promise.all([reload(0), reload(1)]); refreshDrives(); const freed = fsize(Math.max(0, size - sum(left)));
+    island(!left.length ? T(`Кошик порожній, звільнено ${freed}`, `The Recycle Bin is empty, ${freed} freed`) : bad ? T(`Не вдалося видалити: ${left.length}`, `Could not be deleted: ${left.length}`) : T(`Зупинено. Звільнено ${freed}, залишилося: ${left.length}`, `Stopped. ${freed} freed, left: ${left.length}`));
   })(); } });
 }
 async function trashRestoreAll() { const t = A(); if (t.mode !== 'trash') return; t.e.forEach(e => !e.up && t.sel.add(full(e))); trashRestore(); }
@@ -1266,6 +1266,8 @@ async function updStart() {
   api.on('fs-changed', p => { if (!tabOf(p).mode) reload(p); });
   api.on('open-path', openArg);
   api.on('drag-done', () => { setTimeout(() => { window._marq = false; }, 0); setTimeout(() => { dragOwn = false; dropHint(); }, 200); });
+  // The bin fills in while it is being read, so the newest items are there at once.
+  api.on('trash-part', v => [0, 1].forEach(p => { const t = tabOf(p); if (t.mode !== 'trash' || !t.busy || v.length <= t.virt.length) return; t.virt = v; build(t); renderPanel(p); }));
   api.on('op-progress', x => { const c = CARDS.get(x.id); c && c.set(x.part, x.path); });
   // Files dropped into the window go into the folder under the pointer. Dragged inside the window they are moved within a drive
   // and copied to another one, as in File Explorer; from another program they are copied. Ctrl always copies, Shift always moves.

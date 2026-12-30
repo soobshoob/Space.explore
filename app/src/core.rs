@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Jobs numbered below this are cancelled (the user has left the folder).
@@ -579,7 +579,7 @@ pub fn png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 
 // ───── Recycle Bin ─────
 /// An item in the Recycle Bin. `p` is the folder it was deleted from, `rid` is the file that holds it now.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Trashed {
     pub n: String,
     pub p: String,
@@ -612,13 +612,16 @@ pub fn parse_trash_info(b: &[u8]) -> Option<(String, u64, i64)> {
     Some((path, num(8), (num(16) / 10_000) as i64 - 11_644_473_600_000))
 }
 
-/// Everything in the Recycle Bin of the given drives ("C:\\", "D:\\"). Only this user's part is readable.
-/// Drives are read side by side, and so are the records: a bin with tens of thousands of items
-/// or a drive that is slow to wake up must not hold the list back for long.
-pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
+/// Records already read. A record never changes after it is written, so the next listing reads only the new ones.
+static TRASH_SEEN: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, Trashed>>> = std::sync::Mutex::new(None);
+
+/// Everything in the Recycle Bin of the given drives ("C:\\", "D:\\"). `me` is the user's own folder in the bin (the SID): an
+/// administrator's copy could read the others too. Every record is a small file, and the antivirus looks at each one, so thousands
+/// take seconds the first time. That is why the newest are read first, `part` gets what is ready, and nothing is read twice.
+pub fn trash_list(roots: &[String], me: Option<&str>, part: &(dyn Fn(&[Trashed]) + Sync)) -> Vec<Trashed> {
     let _urgent = Urgent::new();
     // 1. Which records have their item: taken from the folder listing alone, no extra disk access per file.
-    let jobs: Vec<(PathBuf, PathBuf, bool)> = std::thread::scope(|sc| {
+    let mut jobs: Vec<(PathBuf, PathBuf, bool, Option<std::time::SystemTime>)> = std::thread::scope(|sc| {
         let handles: Vec<_> = roots
             .iter()
             .map(|root| {
@@ -626,6 +629,9 @@ pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
                     let mut jobs = Vec::new();
                     let Ok(users) = fs::read_dir(Path::new(root).join("$Recycle.Bin")) else { return jobs };
                     for user in users.flatten() {
+                        if me.is_some_and(|me| !user.file_name().to_string_lossy().eq_ignore_ascii_case(me)) {
+                            continue;
+                        }
                         let dir = user.path();
                         let Ok(items) = fs::read_dir(&dir) else { continue };
                         let mut data = std::collections::HashMap::new();
@@ -635,12 +641,12 @@ pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
                             if let Some(rest) = name.strip_prefix("$R") {
                                 data.insert(rest.to_string(), item.file_type().map(|t| t.is_dir()).unwrap_or(false));
                             } else if name.starts_with("$I") {
-                                records.push(name);
+                                records.push((name, item.metadata().and_then(|m| m.modified()).ok()));
                             }
                         }
-                        for name in records {
+                        for (name, time) in records {
                             if let Some(&is_dir) = data.get(&name[2..]) {
-                                jobs.push((dir.join(&name), dir.join(format!("$R{}", &name[2..])), is_dir));
+                                jobs.push((dir.join(&name), dir.join(format!("$R{}", &name[2..])), is_dir, time));
                             }
                         }
                     }
@@ -650,38 +656,137 @@ pub fn trash_list(roots: &[String]) -> Vec<Trashed> {
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
-    // 2. The records themselves, on several threads.
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
-    let chunk = jobs.len().div_ceil(threads).max(1);
-    std::thread::scope(|sc| {
-        let handles: Vec<_> = jobs
-            .chunks(chunk)
-            .map(|part| {
-                sc.spawn(move || {
-                    let mut out = Vec::with_capacity(part.len());
-                    for (record, data, is_dir) in part {
-                        let Some((orig, size, deleted)) = fs::read(record).ok().and_then(|b| parse_trash_info(&b)) else { continue };
-                        let cut = orig.rfind('\\').unwrap_or(0);
-                        let mut from = orig[..cut].to_string();
-                        if from.len() == 2 {
-                            from.push('\\');
+    jobs.sort_by_key(|j| std::cmp::Reverse(j.3));
+    // 2. The records themselves: the ones known from the last time, then the new ones on several threads.
+    let seen = TRASH_SEEN.lock().unwrap().take().unwrap_or_default();
+    let mut known = std::collections::HashMap::with_capacity(jobs.len());
+    let mut fresh = Vec::new();
+    for job in jobs {
+        match seen.get(&job.0) {
+            Some(t) => {
+                known.insert(job.0, t.clone());
+            }
+            None => fresh.push(job),
+        }
+    }
+    let mut out: Vec<Trashed> = known.values().cloned().collect();
+    if !out.is_empty() && !fresh.is_empty() {
+        part(&out);
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get() * 2).unwrap_or(8).clamp(4, 16);
+    let mut start = 0;
+    while start < fresh.len() {
+        let end = (start + if start == 0 { 200 } else { 1500 }).min(fresh.len());
+        let batch = &fresh[start..end];
+        let next = AtomicUsize::new(0);
+        let read: Vec<(PathBuf, Trashed)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..threads.min(batch.len()))
+                .map(|_| {
+                    sc.spawn(|| {
+                        let mut out = Vec::new();
+                        while let Some((record, data, is_dir, _)) = batch.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            let Some((orig, size, deleted)) = fs::read(record).ok().and_then(|b| parse_trash_info(&b)) else { continue };
+                            let cut = orig.rfind('\\').unwrap_or(0);
+                            let mut from = orig[..cut].to_string();
+                            if from.len() == 2 {
+                                from.push('\\');
+                            }
+                            out.push((
+                                record.clone(),
+                                Trashed {
+                                    n: orig[cut..].trim_start_matches('\\').to_string(),
+                                    p: from,
+                                    d: *is_dir,
+                                    s: size,
+                                    m: deleted,
+                                    a: 0,
+                                    rid: data.to_string_lossy().into_owned(),
+                                },
+                            ));
                         }
-                        out.push(Trashed {
-                            n: orig[cut..].trim_start_matches('\\').to_string(),
-                            p: from,
-                            d: *is_dir,
-                            s: size,
-                            m: deleted,
-                            a: 0,
-                            rid: data.to_string_lossy().into_owned(),
-                        });
-                    }
-                    out
+                        out
+                    })
                 })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        for (record, t) in read {
+            out.push(t.clone());
+            known.insert(record, t);
+        }
+        start = end;
+        if start < fresh.len() {
+            part(&out);
+        }
+    }
+    *TRASH_SEEN.lock().unwrap() = Some(known);
+    out
+}
+
+/// Deletes the items of the bin for good, several at a time, and reports how far it is. Windows does the same one file after
+/// another and says nothing meanwhile. Returns what could not be deleted; a link inside is removed, never what it points to.
+pub fn trash_clear(items: &[Trashed], cancel: &AtomicBool, report: &(dyn Fn(f64, &str) + Sync)) -> usize {
+    // The largest first, so that one big folder is not left alone at the end.
+    let mut items: Vec<&Trashed> = items.iter().collect();
+    items.sort_by_key(|t| std::cmp::Reverse(t.s));
+    let weight = |t: &Trashed| t.s + (1 << 20);
+    let all: u64 = items.iter().map(|t| weight(t)).sum::<u64>().max(1);
+    let (next, gone, left) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicUsize::new(0));
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+    std::thread::scope(|sc| {
+        for _ in 0..threads.min(items.len()) {
+            sc.spawn(|| {
+                while let Some(t) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let data = Path::new(&t.rid);
+                    let name = data.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let inside = data.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("$Recycle.Bin"));
+                    let tell = |path: &Path| {
+                        let what = if path.as_os_str().len() > t.rid.len() + 4 { path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() } else { t.n.clone() };
+                        report(gone.load(Ordering::Relaxed) as f64 / all as f64, &what);
+                    };
+                    // The \\?\ form reaches long paths and names that end with a dot or a space.
+                    let full = if cfg!(windows) { PathBuf::from(format!(r"\\?\{}", t.rid)) } else { data.to_path_buf() };
+                    if inside && name.starts_with("$R") && delete_tree(&full, cancel, &tell) {
+                        let _ = fs::remove_file(data.with_file_name(format!("$I{}", &name[2..])));
+                    } else if !cancel.load(Ordering::Relaxed) {
+                        left.fetch_add(1, Ordering::Relaxed);
+                    }
+                    gone.fetch_add(weight(t), Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    left.into_inner()
+}
+fn delete_tree(path: &Path, cancel: &AtomicBool, tell: &dyn Fn(&Path)) -> bool {
+    let Ok(meta) = path.symlink_metadata() else { return !path.exists() };
+    tell(path);
+    // A link to a folder and a junction count as links here, so nothing outside the bin is entered.
+    let folder = meta.is_dir() && !meta.file_type().is_symlink();
+    if folder {
+        for item in fs::read_dir(path).into_iter().flatten().flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            delete_tree(&item.path(), cancel, tell);
+        }
+    }
+    for wait in [0, 30, 150] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if fs::remove_file(path).is_ok() || fs::remove_dir(path).is_ok() || path.symlink_metadata().is_err() {
+            return true;
+        }
+        if meta.permissions().readonly() {
+            let mut p = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(false);
+            let _ = fs::set_permissions(path, p);
+        }
+    }
+    false
 }
 
 /// After a restore or a delete: removes the `$I` records whose items are gone from the bin.
@@ -766,7 +871,7 @@ mod tests {
         fs::write(bin.join("$IAB12.txt"), rec(2, "D:\\Робота\\звіт.txt")).unwrap();
         fs::write(bin.join("$RAB12.txt"), b"x").unwrap();
         fs::write(bin.join("$IZZ99"), rec(2, "D:\\gone")).unwrap(); // a record without its item is skipped
-        let list = trash_list(&[root.to_string_lossy().into_owned()]);
+        let list = trash_list(&[root.to_string_lossy().into_owned()], None, &|_| {});
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].n.as_str(), list[0].p.as_str(), list[0].s, list[0].d), ("звіт.txt", "D:\\Робота", 1234, false));
         let rid = list[0].rid.clone();

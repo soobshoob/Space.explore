@@ -83,6 +83,15 @@ def page(p):
     return x
 
 
+def close():
+    # A copy that is only starting does not listen yet, so it is asked until it is gone; the installer does the same.
+    def gone():
+        subprocess.run([str(EXE), "--quit"], timeout=30)
+        time.sleep(1)
+        return not pid()
+    return until(gone, 40)
+
+
 sha = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()
 bar = "(()=>{const e=document.querySelector('#upd:not([inert])');return e?e.innerText.replace(/\\s+/g,' '):''})()"
 folders = "__gc.S.panels.map(p=>p.tabs[p.ti].path).join('|')"
@@ -145,7 +154,7 @@ ok("an open copy closes when asked", installed() == OLD and until(lambda: pid() 
 
 # Something keeps the file for good: after two minutes nothing is changed and the app is open.
 import ctypes
-subprocess.run([str(EXE), "--quit"]); ok("it closes on request", until(lambda: not pid(), 20))
+ok("it closes on request", close())
 k = ctypes.windll.kernel32; k.CreateFileW.restype = ctypes.c_void_p
 held = k.CreateFileW(str(EXE), 0x80000000, 1, None, 3, 0, None)
 h, t = sha(EXE), time.time()
@@ -154,7 +163,7 @@ ok("after two minutes it gives up", 115 < time.time() - t < 200 and sha(EXE) == 
 ok("and opens the app", until(pid, 20))
 k.CloseHandle(ctypes.c_void_p(held))
 
-subprocess.run([str(EXE), "--quit"]); until(lambda: not pid(), 20)
+ok("closed", close())
 # A copy from the archive may only open the page.
 sub = pathlib.Path(r"C:\portable"); sub.mkdir(); (sub / "SpaceExplore.exe").write_bytes(EXE.read_bytes())
 st = json.loads(STATE.read_text("utf-8")); st["upd"] = {}; STATE.write_text(json.dumps(st), "utf-8")
