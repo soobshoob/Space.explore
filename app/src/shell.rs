@@ -1527,7 +1527,8 @@ mod tests {
             std::fs::write(&f, "x").unwrap();
             ops.push(op("delete", &f, &root, ""));
         }
-        assert!(go(&ops, true).failed.is_empty());
+        let r = go(&ops, true);
+        assert!(r.failed.is_empty() && r.no_bin.is_none(), "{:?} {:?}", r.failed.iter().map(|f| (&f.path, &f.why)).take(5).collect::<Vec<_>>(), r.no_bin);
         let parts = std::sync::atomic::AtomicUsize::new(0);
         let time = std::time::Instant::now();
         let list = crate::core::trash_list(&bin_roots(), my_sid().as_deref(), &|_| {
