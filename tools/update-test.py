@@ -135,7 +135,7 @@ with sync_playwright() as p:
         print(" outside", a, r.stdout.strip(), r.stderr.strip()[:600], flush=True); return r.returncode == 0
     pressed = outside("press", "row.bat")
     ok("a file name can be pressed", pressed and until(lambda: re.search(r"row\.bat: \S+ 3\b", x.evaluate(chip)), 20), x.evaluate(chip))
-    box = x.locator(".panel.act .r", has_text="row.bat").bounding_box()
+    box = x.locator(".panel.act .r", has_text="row.bat").first.bounding_box()
     x.mouse.move(box["x"] + 60, box["y"] + 10); x.mouse.move(box["x"] + 200, box["y"] + 120, steps=5); time.sleep(0.5)
     ok("and nothing is dragged after it", not x.evaluate("!!document.querySelector('.marq') || window._marq === true"))
     label = x.evaluate("[document.querySelector('#cmdi').getAttribute('aria-label'), document.querySelector('#cmdgo').getAttribute('aria-label')]")
