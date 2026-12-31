@@ -2,6 +2,7 @@
 //!
 //! The text field belongs to WebView2, that is, to another process with a layout of its own, so the request goes to the window
 //! that has the focus. Windows and the user stay free to switch while the line is open.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -40,8 +41,46 @@ fn english() -> Option<isize> {
     list[..n].iter().map(|l| l.0 as isize).find(|l| is_english(*l))
 }
 
-/// The line has opened, or (`again`) the user has come back to it from another program.
-pub fn enter(main: isize, again: bool) {
+/// Goes up with every opening and closing, so that an old watcher knows it is no longer needed.
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+/// The line has opened. While it is open the active window is watched: the page itself may learn late, or not at all,
+/// that the user went to another program.
+pub fn open(main: isize) {
+    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    enter(main, false);
+    std::thread::spawn(move || {
+        let mut here = true;
+        loop {
+            std::thread::sleep(Duration::from_millis(50));
+            let front = unsafe { GetForegroundWindow() };
+            if TURN.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            let now = front.0 as isize == main;
+            if front.is_invalid() || now == here {
+                continue;
+            }
+            here = now;
+            if here {
+                std::thread::sleep(Duration::from_millis(50)); // the focus reaches the field a little later than the window
+                if TURN.load(Ordering::SeqCst) == turn {
+                    enter(main, true);
+                }
+            } else {
+                leave(true);
+            }
+        }
+    });
+}
+/// The line has closed.
+pub fn close() {
+    TURN.fetch_add(1, Ordering::SeqCst);
+    leave(false);
+}
+
+/// Switches: at the opening, or (`again`) when the user has come back from another program.
+fn enter(main: isize, again: bool) {
     let mut s = STATE.lock().unwrap();
     let front = unsafe { GetForegroundWindow() };
     if s.on.is_some() || front.0 as isize != main {
@@ -62,8 +101,8 @@ pub fn enter(main: isize, again: bool) {
     s.on = Some((h.0 as isize, now, want));
 }
 
-/// The line has closed, or (`away`) the user went to another program.
-pub fn leave(away: bool) {
+/// Gives the earlier layout back: the line has closed, or (`away`) the user went to another program.
+fn leave(away: bool) {
     let mut s = STATE.lock().unwrap();
     if !away {
         s.left = None;
@@ -100,12 +139,4 @@ pub fn leave(away: bool) {
             }
         }
     });
-}
-
-/// The window is no longer active: the page may learn of it late or not at all.
-pub fn inactive(main: isize) {
-    let front = unsafe { GetForegroundWindow() };
-    if !front.is_invalid() && front.0 as isize != main {
-        leave(true);
-    }
 }

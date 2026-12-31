@@ -174,12 +174,13 @@ fn run_program(exe: String, args: Vec<String>, cwd: String) -> R<()> {
 fn run_cmd(command: String, cwd: String) -> R<()> {
     run::command(&command, &cwd)
 }
-/// The keyboard layout of the search line: "enter", "again", "leave" or "away".
+/// The keyboard layout of the search line, when it opens and closes.
 #[tauri::command]
-fn layout(window: tauri::WebviewWindow, step: String) {
-    match step.as_str() {
-        "enter" | "again" => layout::enter(hwnd(&window), step == "again"),
-        _ => layout::leave(step == "away"),
+fn layout(window: tauri::WebviewWindow, open: bool) {
+    if open {
+        layout::open(hwnd(&window));
+    } else {
+        layout::close();
     }
 }
 /// The latest news about what was started, for an interface that has just loaded.
@@ -877,7 +878,6 @@ fn main() {
                         let _ = window.hide();
                     }
                 }
-                WindowEvent::Focused(false) => layout::inactive(window.hwnd().map(|h| h.0 as isize).unwrap_or(0)),
                 // After any resize, scale change or return of the window the backing under the glass is cleared.
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) => {
                     shell::clear_backing(window.hwnd().map(|h| h.0 as isize).unwrap_or(0));
