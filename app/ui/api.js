@@ -69,7 +69,7 @@ const api = (() => {
     } for (const m of (merged || []).slice().reverse()) { const d = node(pdir(m)), n = find(d, base(m)); if (n && !n.c.length) d.c.splice(d.c.indexOf(n), 1); } [0, 1].forEach(p => (listeners['fs-changed'] || []).forEach(f => setTimeout(() => f(p), 10))); return { cancelled: false, failed: [], no_bin: null, made }; },
     open_path: a => { log.push(['open_path', a]); },
     run_program: a => { log.push(['run_program', a]); },
-    run_cmd: a => { log.push(['run_cmd', a]); },
+    run_cmd: a => { log.push(['run_cmd', a]); }, run_last: () => null,
     find_archiver: () => ({ name: 'NanaZip', gui: 'NanaZipG.exe', manager: 'NanaZip.exe' }),
     write_list: () => 'C:\\Temp\\list.lst',
     properties: a => { log.push(['properties', a]); }, folder_menu: a => { log.push(['folder_menu', a]); }, place: ({ text }) => /^shell:downloads$/i.test(text) ? 'C:\\Users\\User\\Downloads' : text.replace(/%userprofile%/i, 'C:\\Users\\User'), shell_menu: a => { log.push(['shell_menu', a]); },

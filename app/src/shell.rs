@@ -562,15 +562,55 @@ pub fn run_program(exe: &str, args: &[String], cwd: &str) -> R<()> {
     c.spawn().map(|_| ()).map_err(e)
 }
 
-/// A command from the manager's command line: in its own console window that stays open.
-pub fn run_cmd(command: &str, cwd: &str) -> R<()> {
-    use std::os::windows::process::CommandExt;
-    let mut c = std::process::Command::new("cmd.exe");
-    c.raw_arg("/K").raw_arg(command).creation_flags(0x10); // CREATE_NEW_CONSOLE
-    if Path::new(cwd).is_dir() {
-        c.current_dir(cwd);
+/// A started process that can be waited for.
+pub struct Started(isize);
+impl Started {
+    pub fn wait(self) -> Option<i32> {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+        let h = HANDLE(self.0 as *mut _);
+        let mut code = 0u32;
+        unsafe {
+            WaitForSingleObject(h, INFINITE);
+            let got = GetExitCodeProcess(h, &mut code).is_ok();
+            let _ = CloseHandle(h);
+            got.then_some(code as i32)
+        }
     }
-    c.spawn().map(|_| ()).map_err(e)
+}
+/// Starts a file in its own folder. None: it was handed to a program that is already running.
+pub fn start(owner: isize, path: &str, params: &str, verb: &str, quiet: bool) -> R<Option<Started>> {
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+    let (file, verb_h, args) = (HSTRING::from(path), HSTRING::from(verb), HSTRING::from(params));
+    let dir = HSTRING::from(Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | if quiet { SEE_MASK_FLAG_NO_UI } else { 0 },
+        hwnd: hw(owner),
+        lpVerb: if verb.is_empty() { PCWSTR::null() } else { PCWSTR(verb_h.as_ptr()) },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: if quiet { SW_SHOWNOACTIVATE.0 } else { SW_SHOWNORMAL.0 },
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info).map_err(|x| x.message())? };
+    Ok((!info.hProcess.is_invalid()).then(|| Started(info.hProcess.0 as isize)))
+}
+/// Is this program a console one? Windows waits for those, and only they end with a meaningful code.
+pub fn is_console(path: &str) -> bool {
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHGFI_EXETYPE};
+    let kind = unsafe { SHGetFileInfoW(&HSTRING::from(path), Default::default(), None, 0, SHGFI_EXETYPE) };
+    kind & 0xffff == 0x4550 && kind >> 16 == 0
+}
+/// The program a word of a command names, looked for as Windows does.
+pub fn find_exe(word: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::SearchPathW;
+    let mut buf = [0u16; 1024];
+    let n = unsafe { SearchPathW(None, &HSTRING::from(word), w!(".exe"), Some(&mut buf), None) } as usize;
+    let p = String::from_utf16_lossy(buf.get(..n).filter(|p| !p.is_empty())?);
+    p.to_lowercase().ends_with(".exe").then_some(p)
 }
 
 #[derive(Serialize)]

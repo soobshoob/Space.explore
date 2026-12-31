@@ -4,6 +4,7 @@
 
 mod core;
 mod mft;
+mod run;
 mod shell;
 mod space;
 mod update;
@@ -147,6 +148,9 @@ fn drag_keys() -> (bool, bool) {
 // ───── launching and system dialogs ─────
 #[tauri::command]
 fn open_path(window: WebviewWindow, path: String, verb: String) -> R<()> {
+    if matches!(verb.as_str(), "" | "runas") && run::worth(&path) {
+        return run::launch(hwnd(&window), &path, &[], &verb, false);
+    }
     shell::execute(hwnd(&window), &path, &verb)
 }
 #[tauri::command]
@@ -167,7 +171,18 @@ fn run_program(exe: String, args: Vec<String>, cwd: String) -> R<()> {
 }
 #[tauri::command]
 fn run_cmd(command: String, cwd: String) -> R<()> {
-    shell::run_cmd(&command, &cwd)
+    run::command(&command, &cwd)
+}
+/// The latest news about what was started, for an interface that has just loaded.
+#[tauri::command]
+fn run_last() -> Option<run::Run> {
+    run::LAST.lock().unwrap().clone()
+}
+/// `--run`, from this launch or a later one: on a thread of its own, because a launch may ask something.
+fn run_asked(argv: &[String]) -> bool {
+    let Some((file, args)) = run::asked(argv) else { return false };
+    std::thread::spawn(move || shell::with_com(|| run::launch(0, &file, &args, "", true)));
+    true
 }
 #[tauri::command]
 fn find_archiver() -> Option<shell::Archiver> {
@@ -484,6 +499,9 @@ fn show_main(app: &AppHandle) {
 }
 /// Launch argument: a folder, a file (its folder opens) or "/select,path" as File Explorer passes it.
 fn first_path(args: &[String]) -> Option<String> {
+    if args.iter().any(|a| a == "--run") {
+        return None;
+    }
     args.iter().skip(1).find(|a| !a.starts_with("--")).map(|a| a.trim_start_matches("/select,").trim_matches('"').to_string())
 }
 
@@ -714,10 +732,15 @@ fn main() {
     }
     let _ = core::REAL_SIZE.set(shell::real_size);
     shell::replace_older();
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = run::full(std::env::args().collect());
     // Only one copy runs: a later launch passes its command line to it and ends here.
     // The installer starts the app with --quit to ask a running copy to close; without one there is nothing to do.
-    if !shell::claim_single(&args) || args.iter().any(|a| a == "--quit") {
+    let running = run::asked(&args);
+    if !shell::claim_single(&args) || running.is_none() && args.iter().any(|a| a == "--quit") {
+        // A script that asked to run a file learns at once that there is no such file.
+        if running.is_some_and(|(f, _)| !std::path::Path::new(&f).exists()) {
+            std::process::exit(2);
+        }
         return;
     }
     std::thread::spawn(update::clean);
@@ -743,7 +766,7 @@ fn main() {
         .manage(Startup(Mutex::new(first_path(&args))))
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
-            rename_many, file_op, open_path, run_program, run_cmd, find_archiver, write_list, shell_menu, load_state,
+            rename_many, file_op, open_path, run_program, run_cmd, run_last, find_archiver, write_list, shell_menu, load_state,
             save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, usage_open, usage_progress, usage_exact, usage_view, usage_find, usage_path, usage_lists, usage_types, usage_advice, usage_clean, usage_gone, usage_redirect, usage_link, usage_sleep_off, usage_drop, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
@@ -763,10 +786,19 @@ fn main() {
                 .build()?;
             shell::clear_backing(hwnd(&win));
             clear_later(app.handle().clone());
+            let news = app.handle().clone();
+            let _ = run::SINK.set(Box::new(move |r| {
+                let _ = news.emit("run-state", r);
+            }));
+            run_asked(&args);
             // Later launches (a folder opened from another program, Win+E) arrive here.
             let later = app.handle().clone();
             shell::serve_single(move |argv| {
                 if shell::probe_hit(&argv) {
+                    return;
+                }
+                // Without a click or a key, and without coming to the front: another program may be in use right now.
+                if run_asked(&argv) {
                     return;
                 }
                 // The installer asks to close for an update; it asks again until the file operations are over.

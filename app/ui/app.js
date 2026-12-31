@@ -13,7 +13,7 @@ const P = {
   file: '<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>', img: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m3 11 3-3 2.5 2.5L10.5 8l3 3"/><circle cx="6" cy="6" r=".8"/>',
   arc: '<rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="M8 2.5v2M8 6v1.5M8 9v2"/>', code: '<path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3M9 3.5l-2 9"/>',
   exe: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/>', up: '<path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/>',
-  drive: '<rect x="2" y="5" width="12" height="6" rx="1.5"/><path d="M11 8h.5"/>', usb: '<rect x="5" y="6" width="6" height="7.5" rx="1.2"/><path d="M6.5 6V2.5h3V6"/>', search: '<circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5"/>',
+  play: '<path d="M5 3.2v9.6l7.6-4.8z"/>', drive: '<rect x="2" y="5" width="12" height="6" rx="1.5"/><path d="M11 8h.5"/>', usb: '<rect x="5" y="6" width="6" height="7.5" rx="1.2"/><path d="M6.5 6V2.5h3V6"/>', search: '<circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5"/>',
   gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>', x: '<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>', chev: '<path d="m5 6.5 3 3 3-3"/>', star: '<path d="m8 2.5 1.7 3.5 3.8.5-2.8 2.6.7 3.8L8 11.1l-3.4 1.8.7-3.8L2.5 6.5l3.8-.5z"/>',
   hist: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>', min: '<path d="M4 8h8"/>', max: '<rect x="4" y="4" width="8" height="8" rx="1.5"/>',
@@ -253,16 +253,16 @@ function picHTML(e, col, size, p) {
 function cellHTML(e, i, t, pos, p) {
   const v = t.view, size = VIEWS[v].ic, cls = `r${i === t.cur ? ' cur' : ''}${!e.up && t.sel.has(full(e)) ? ' sel' : ''}${e.a & 2 ? ' hid' : ''}`, col = e.d && S.colors[key(e)];
   const name = e.up ? '..' : e.n, box = `<div class="ib" style="width:${big(v) ? '100%' : size + 'px'};height:${size}px">${picHTML(e, col, size, p)}</div>`;
-  if (big(v)) return `<div class="${cls}" data-i="${i}" style="${pos}" title="${esc(name)}"><div class="c-n">${box}<span>${esc(name)}</span></div></div>`;
+  if (big(v)) return `<div class="${cls}" data-i="${i}" style="${pos}" title="${esc(name)}"><div class="c-n">${box}<span role="link">${esc(name)}</span></div></div>`;
   const type = e.up ? '' : e.d ? L(8) : ext(e).toUpperCase(), bytes = e.up ? '' : e.d ? (!e.rid && SZ.has(key(e)) ? fsize(SZ.get(key(e))) : '') : fsize(e.s);
-  if (v === 'tiles') return `<div class="${cls}" data-i="${i}" style="${pos}" title="${esc(name)}"><div class="c-n">${box}<div class="tx"><span>${esc(name)}</span><small>${esc(type)}</small><small>${bytes}</small></div></div></div>`;
-  return `<div class="${cls}" data-i="${i}" style="${pos}"><div class="c-n">${box}<div class="tx"><span>${esc(name)}</span><small>${esc(e.rid ? e.p : t.mode && !e.up ? e.p : type)}</small></div></div>${e.up ? '' : `<div class="tx rt"><div class="c-d${ageCls(e.m)}">${fdate(e.m)}</div><div class="c-s">${bytes}</div></div>`}</div>`;
+  if (v === 'tiles') return `<div class="${cls}" data-i="${i}" style="${pos}" title="${esc(name)}"><div class="c-n">${box}<div class="tx"><span role="link">${esc(name)}</span><small>${esc(type)}</small><small>${bytes}</small></div></div></div>`;
+  return `<div class="${cls}" data-i="${i}" style="${pos}"><div class="c-n">${box}<div class="tx"><span role="link">${esc(name)}</span><small>${esc(e.rid ? e.p : t.mode && !e.up ? e.p : type)}</small></div></div>${e.up ? '' : `<div class="tx rt"><div class="c-d${ageCls(e.m)}">${fdate(e.m)}</div><div class="c-s">${bytes}</div></div>`}</div>`;
 }
 function rowHTML(e, i, t, pos) {
-  if (e.up) return `<div class="r${i === t.cur ? ' cur' : ''}" data-i="${i}" style="${pos}"><div class="c-n">${ic('up')}<span>..</span></div></div>`;
+  if (e.up) return `<div class="r${i === t.cur ? ' cur' : ''}" data-i="${i}" style="${pos}"><div class="c-n">${ic('up')}<span role="link" aria-label="..">..</span></div></div>`;
   const col = e.d && S.colors[key(e)], name = e.rid ? e.n : t.mode ? (e.p.length > t.path.length ? e.p.slice(t.path.length).replace(/^\\/, '') + '\\' : '') + e.n : e.n;
   const size = e.rid ? fsize(e.s) : e.d ? (SZ.has(key(e)) ? fsize(SZ.get(key(e))) : L(8)) : fsize(e.s);
-  return `<div class="r${i === t.cur ? ' cur' : ''}${t.sel.has(full(e)) ? ' sel' : ''}${e.a & 2 ? ' hid' : ''}" data-i="${i}" style="${pos}"><div class="c-n">${iconHTML(e, col)}<span>${esc(name)}</span>${e.rid && t.view === 'full' ? `<em>${esc(e.p)}</em>` : ''}</div><div class="c-t">${esc(ext(e))}</div><div class="c-s">${size}</div><div class="c-d${ageCls(e.m)}">${fdate(e.m)}</div></div>`;
+  return `<div class="r${i === t.cur ? ' cur' : ''}${t.sel.has(full(e)) ? ' sel' : ''}${e.a & 2 ? ' hid' : ''}" data-i="${i}" style="${pos}"><div class="c-n">${iconHTML(e, col)}<span role="link">${esc(name)}</span>${e.rid && t.view === 'full' ? `<em>${esc(e.p)}</em>` : ''}</div><div class="c-t">${esc(ext(e))}</div><div class="c-s">${size}</div><div class="c-d${ageCls(e.m)}">${fdate(e.m)}</div></div>`;
 }
 /* The list draws only visible rows, so a folder of a hundred thousand files scrolls like one of ten. */
 function drawList(p) {
@@ -283,11 +283,20 @@ function ensureVisible(p) {
   if (g.col) { if (x < box.scrollLeft) box.scrollLeft = x; else if (x + g.cw > box.scrollLeft + box.clientWidth) box.scrollLeft = x + g.cw - box.clientWidth; }
   else if (y < box.scrollTop) box.scrollTop = y; else if (y + g.ch > box.scrollTop + box.clientHeight) box.scrollTop = Math.min(y, y + g.ch - box.clientHeight);
 }
+/* What was started from here and how it ended: in the status line of the active panel until it is clicked away. */
+const RUNS = []; let runGone = true;
+const runText = r => r.name + ': ' + (r.state === 'run' ? T('виконується', 'running') : r.state === 'fail' ? r.error : r.code === -1073741510 ? T('вікно закрито', 'window closed') : r.code == null ? T('завершено', 'ended') : T('код ', 'code ') + r.code) + (r.state === 'done' ? ' · ' + runTime(r.secs) : '');
+const runTime = s => s < 60 ? `${LANG === 'en' ? s.toFixed(1) : s.toFixed(1).replace('.', ',')} ${T('с', 's')}` : `${Math.floor(s / 60)} ${T('хв', 'min')} ${Math.round(s % 60)} ${T('с', 's')}`;
+function runHTML() {
+  if (runGone || !RUNS.length) return ''; const r = RUNS[0], bad = r.state === 'fail' || r.state === 'done' && r.code !== 0 && r.code !== -1073741510;
+  return `<button class="runst${bad ? ' bad' : ''}" data-run title="${esc(RUNS.map(runText).join('\n'))}">${r.state === 'run' ? '<i class="spin"></i>' : ''}<span role="status">${esc(runText(r))}</span></button>`;
+}
+function runNews(r) { const i = RUNS.findIndex(x => x.id === r.id); if (i >= 0) RUNS.splice(i, 1); RUNS.unshift(r); RUNS.length = Math.min(RUNS.length, 8); runGone = false; drawFoot(0); drawFoot(1); }
 function drawFoot(p) {
   const el = $$('.panel')[p], f = $('.pfoot', el); if (!f) return; const pn = S.panels[p], t = tabOf(p), files = t.e.filter(e => !e.up), sel = files.filter(e => t.sel.has(full(e)));
   const sz = a => a.reduce((s, e) => s + (e.d && !e.rid ? (SZ.get(key(e)) || 0) : e.s), 0), d = DRIVES.find(x => x.letter === driveOf(t.path));
   const left = pn.qv ? L(9) : sel.length ? `${L(10)} ${sel.length} ${L(11)} ${files.length} · ${fsize(sz(sel))}` : `${objs(files.length)} · ${fsize(sz(files))}`;
-  f.innerHTML = `<span>${left}</span><span class="sp"></span>${qs && S.act === p ? `<span class="qsbox">${ic('search', 12)}${esc(qs)}</span>` : ''}<span>${d && d.total ? `${fsize(d.free)} ${L(12)} ${fsize(d.total)}` : ''}</span>`;
+  f.innerHTML = `<span>${left}</span>${S.act === p ? runHTML() : ''}<span class="sp"></span>${qs && S.act === p ? `<span class="qsbox">${ic('search', 12)}${esc(qs)}</span>` : ''}<span>${d && d.total ? `${fsize(d.free)} ${L(12)} ${fsize(d.total)}` : ''}</span>`;
 }
 function renderPanel(p) {
   const pn = S.panels[p], t = tabOf(p), el = $$('.panel')[p]; const old = $('.list', el);
@@ -430,7 +439,7 @@ function pick({ items, anchor, at, filter, width, title, extra }) {
     if (extra && q) { const x = extra(inp.value.trim()); x && shown.unshift(x); }
     const ok = x => x && !x.sep && !x.sw; if (!ok(shown[on])) on = Math.max(0, shown.findIndex(ok));
     box.innerHTML = shown.map((x, i) => x.sep ? '<div class="sep"></div>' : x.sw ? `<div class="sw">${Object.keys(COLORS).map(c => `<button data-sw="${c}" class="${x.cur === c ? 'on' : ''}" style="background:${COLORS[c]}" title="${c}"></button>`).join('')}<button data-sw="" class="none" title="${L(55)}">${ic('x', 10)}</button></div>` :
-      `<div class="it${i === on ? ' on' : ''}${x.cur === true ? ' cur' : ''}" data-k="${i}">${x.icon ? ic(x.icon) : hasIc ? '<svg width="16" height="16"></svg>' : ''}<span>${esc(x.label)}</span>${x.cat ? `<span class="cat">${esc(x.cat)}</span>` : ''}${x.hint ? `<span class="h">${esc(x.hint)}</span>` : ''}</div>`).join('') || L(56);
+      `<div role="menuitem" class="it${i === on ? ' on' : ''}${x.cur === true ? ' cur' : ''}" data-k="${i}">${x.icon ? ic(x.icon) : hasIc ? '<svg width="16" height="16"></svg>' : ''}<span>${esc(x.label)}</span>${x.cat ? `<span class="cat">${esc(x.cat)}</span>` : ''}${x.hint ? `<span class="h">${esc(x.hint)}</span>` : ''}</div>`).join('') || L(56);
     const o = $('.it.on', box); o && o.scrollIntoView({ block: 'nearest' });
   };
   const run = i => { const x = shown[i]; if (!x || x.sep || x.sw) return; closeTop(); x.run && x.run(); };
@@ -857,16 +866,18 @@ function tabClose(p = S.act, i) { const pn = S.panels[p]; if (pn.tabs.length < 2
 function switchTab(p) { const t = tabOf(p); t.anim = true; $$('.panel')[p]._tab = null; api.call('watch', { panel: p, path: t.path }).catch(() => {}); render(); load(p, t); save(); }
 function tabStep(d) { const pn = S.panels[S.act]; pn.ti = (pn.ti + d + pn.tabs.length) % pn.tabs.length; switchTab(S.act); }
 function sortBy(k, p = S.act) { const t = tabOf(p); t.sort = t.sort.k === k ? { k, d: -t.sort.d } : { k, d: k === 'name' || k === 'ext' ? 1 : -1 }; keepLook(t); build(t); renderPanel(p); save(); }
+function cmdGo() { const i = $('#cmdi'), v = i.value; i.value = ''; runCmdLine(v); }
 function runCmdLine(v) { const t = A(); v = v.trim(); if (!v) return; if (v[0] === ':') return runName(v); if (/^cd\s+(%|shell:)/i.test(v)) return openTyped(v.slice(2).trim(), t.path); const m = v.match(/^cd\s+(.+)$/i);
   if (m || /^[a-zA-Z]:\\?$/.test(v) || v === '..' || v.startsWith('\\\\')) go(S.act, resolvePath(m ? m[1] : v, t.path)); else api.call('run_cmd', { command: v, cwd: t.path }).catch(fail); }
-function help() { const g = {}; CMDS.filter(c => c.run).forEach(c => (g[c.cat] = g[c.cat] || []).push(c)); dlg({ title: T('Клавіші та команди', 'Keys and commands'), cls: 'wide', ok: '', cancel: L(69), html: `<div class="hint" style="margin:0 0 10px">${T('Назву з двокрапкою можна ввести в командний рядок унизу, в адресу або передати програмі: SpaceExplore.exe :emptybin', 'A name with a colon can be typed into the command line below, into the address, or passed to the program: SpaceExplore.exe :emptybin')}</div><div class="keys">${Object.keys(g).map(k => `<h5>${k}</h5>` + g[k].map(c => `<div><span>${esc(c.title)}<code>:${c.id}</code></span><b>${esc(c.keys)}</b></div>`).join('')).join('')}</div>` }); }
+function help() { const g = {}; CMDS.filter(c => c.run).forEach(c => (g[c.cat] = g[c.cat] || []).push(c)); dlg({ title: T('Клавіші та команди', 'Keys and commands'), cls: 'wide', ok: '', cancel: L(69), html: `<div class="hint" style="margin:0 0 10px">${T('Назву з двокрапкою можна ввести в командний рядок унизу, в адресу або передати програмі: SpaceExplore.exe :emptybin. Файл запускає SpaceExplore.exe --run "шлях"; код завершення видно в рядку стану', 'A name with a colon can be typed into the command line below, into the address, or passed to the program: SpaceExplore.exe :emptybin. SpaceExplore.exe --run "path" runs a file; its exit code shows in the status line')}</div><div class="keys">${Object.keys(g).map(k => `<h5>${k}</h5>` + g[k].map(c => `<div><span>${esc(c.title)}<code>:${c.id}</code></span><b>${esc(c.keys)}</b></div>`).join('')).join('')}</div>` }); }
 function other(side) { const t = A(), e = t.e[t.cur]; if (side === S.act) return go(S.act, O().path); go(side, e && !e.up && e.d ? full(e) : t.path); }
 function swap() { S.panels.reverse(); S.act = 1 - S.act; $$('.panel').forEach(e => e._tab = null); [0, 1].forEach(p => api.call('watch', { panel: p, path: tabOf(p).path }).catch(() => {})); render(); save(); }
 
-const CMD_ICONS = {"analysis": "drive", "update": "down", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
+const CMD_ICONS = {"open": "play", "analysis": "drive", "update": "down", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
 /* ═════════ command registry: one list for keys, menus and command search ═════════ */
 const NO_TRASH = new Set(['print', 'admin', 'clippaste', 'newfile', 'edit', 'copy', 'move', 'rename', 'mkdir', 'mkfile', 'props', 'openwith', 'pack', 'unpack', 'mrename', 'color', 'calc', 'selsize', 'compare', 'sync', 'term', 'search', 'findhere', 'branch', 'hot', 'copypath']);
 const CMDS = [
+  ['open', T('Відкрити або запустити', 'Open or run'), L(40), 'Enter', () => openEntry(S.act)],
   ['view', L(48), L(40), 'F3', viewer], ['edit', L(230), L(40), 'F4', edit], ['copy', L(231), L(40), 'F5', () => transfer(false)],
   ['move', L(232), L(40), 'F6', () => transfer(true)], ['rename', L(233), L(40), 'Shift+F6 · F2', rename],
   ['mkdir', L(234), L(40), 'F7 · Ctrl+Shift+N', () => mk(false)], ['newfile', L(340), L(40), 'Ctrl+N', () => mk(true, false)], ['mkfile', L(235), L(40), 'Shift+F4', () => mk(true)],
@@ -987,7 +998,7 @@ document.addEventListener('keydown', e => {
   if (AN.on && anKey(e)) return;
   const c = combo(e), inp = $('#cmdi');
   if (document.activeElement === inp) {
-    if (e.key === 'Enter') { runCmdLine(inp.value); inp.value = ''; inp.blur(); e.preventDefault(); return; }
+    if (e.key === 'Enter') { cmdGo(); inp.blur(); e.preventDefault(); return; }
     if (e.key === 'Escape' || (e.key === 'ArrowUp' && !inp.value) || e.key === 'Tab') { inp.blur(); e.preventDefault(); return; }
     if (!(e.ctrlKey || e.altKey || /^F\d/.test(e.key)) || !KEYS[c] || /^Ctrl\+[ACVXZ]$/.test(c)) return;
   }
@@ -1039,6 +1050,7 @@ win.addEventListener('click', e => {
   if (x = q('[data-go]')) return go(S.act, x.dataset.go);
   if (x = q('[data-file]')) return openArg(x.dataset.file);
   if (q('[data-trash]')) return trash();
+  if (q('[data-run]')) { runGone = true; drawFoot(0); drawFoot(1); return; }
   if (x = q('[data-shell]')) return api.call('open_path', { path: x.dataset.shell, verb: '' }).catch(fail);
   const pe = q('.panel'); if (!pe) return; const p = +pe.dataset.p, t = tabOf(p);
   if (x = q('[data-close]')) return tabClose(p, +x.dataset.close);
@@ -1050,6 +1062,8 @@ win.addEventListener('click', e => {
   if (q('.crumbs')) return editPath(p);
   if (x = q('[data-sort]')) return sortBy(x.dataset.sort, p);
   if (!q('.r') && q('.list')) { if (e.detail >= 2) return up(p); if (t.sel.size) { t.sel.clear(); scheduleDraw(); } return; }
+  // No mouse behind the click (its count is zero): a screen reader or another program pressed the name, which opens it.
+  if (e.detail === 0 && (x = q('.r')) && q('[role=link]')) { t.cur = +x.dataset.i; setCur(p, t.cur); return openEntry(p); }
   if (x = q('.r')) { const i = +x.dataset.i; if (e.ctrlKey) { const n = t.e[i]; if (!n.up) { const f = full(n); t.sel.has(f) ? t.sel.delete(f) : t.sel.add(f); } }
     else if (e.shiftKey) { const a = Math.min(t.cur, i), b = Math.max(t.cur, i); for (let k = a; k <= b; k++) if (!t.e[k].up) t.sel.add(full(t.e[k])); }
     // Double click: counted on the second press, because the first one redraws the row.
@@ -1161,6 +1175,7 @@ win.addEventListener('contextmenu', e => {
   const en = t.e[i]; if (en && !en.up && !t.sel.has(full(en))) t.sel.clear(); setCur(p, i); if (en && !en.up) ctxMenu([e.clientX - w.left, e.clientY - w.top]);
 });
 $('#cmdi').addEventListener('focus', () => qsClose());
+$('#cmdgo').addEventListener('click', () => { if ($('#cmdi').value.trim()) cmdGo(); else $('#cmdi').focus(); });
 window.addEventListener('resize', () => scheduleDraw());
 window.addEventListener('focus', () => { refreshDrives(); deskCheck(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyCfg);
@@ -1465,6 +1480,7 @@ async function updStart() {
     if (!st.folders) S.panels.forEach(pn => pn.tabs.forEach(t => { if (t.view !== 'full' || t.sort.k !== 'name' || t.sort.d < 0) keepLook(t); })); }   // the first start of a version that remembers
   if (st && st.cfg && st.cfg.lang && st.cfg.lang !== LANG && !sessionStorage.getItem('se-lang-sync')) { try { localStorage.setItem('se-lang', st.cfg.lang); sessionStorage.setItem('se-lang-sync', '1'); } catch (e) { /* no storage */ } return location.reload(); }
   S.cfg.lang = LANG; api.call('set_lang', { en: LANG === 'en' }).catch(() => {}); document.documentElement.lang = LANG;
+  { const b = $('#cmdgo'); b.innerHTML = ic('play', 13); b.title = T('Виконати команду', 'Run the command'); b.setAttribute('aria-label', b.title); $('#cmdi').setAttribute('aria-label', T('Командний рядок', 'Command line')); }
   $('#cmdi').placeholder = LANG === 'en' ? 'command or path — Ctrl+↓' : 'команда або шлях — Ctrl+↓';
   renderChrome(); applyCfg(); deskCheck();
   [DRIVES, PLACES, ARCH] = await Promise.all([api.call('drives').catch(() => []), api.call('known_folders').catch(() => []), api.call('find_archiver').catch(() => null)]);
@@ -1474,7 +1490,7 @@ async function updStart() {
   render(); await Promise.all([load(0), load(1)]);
   [0, 1].forEach(p => api.call('watch', { panel: p, path: tabOf(p).path }).catch(() => {}));
   api.on('fs-changed', p => { if (!tabOf(p).mode) reload(p); });
-  api.on('open-path', openArg);
+  api.on('open-path', openArg); api.on('run-state', runNews); api.call('run_last').then(r => r && runNews(r)).catch(() => {});
   api.on('drag-done', () => { setTimeout(() => { window._marq = false; }, 0); setTimeout(() => { dragOwn = false; dropHint(); }, 200); });
   // The bin fills in while it is being read, so the newest items are there at once.
   api.on('trash-part', v => [0, 1].forEach(p => { const t = tabOf(p); if (t.mode !== 'trash' || !t.busy || v.length <= t.virt.length) return; t.virt = v; build(t); renderPanel(p); }));

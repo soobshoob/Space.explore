@@ -148,6 +148,8 @@ body.selfill .r.sel,body.nocolor .r.sel{background:var(--press)}body.selfill .pa
 #fk{display:flex;gap:6px}
 #fk button{flex:1 1 auto;padding:0 12px;height:30px;border-radius:15px;background:var(--press2);border:0;display:flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;overflow:hidden}
 #fk button:hover{background:var(--press)} #fk b{font-weight:600;font-size:11.5px;opacity:.55}
+#cmd{padding-right:3px}#cmdgo,.pfoot .runst{border:0;background:none}#cmdgo{padding:0;width:32px;height:24px;border-radius:12px;display:grid;place-items:center;flex:none}#cmdgo:hover{background:var(--press)}#cmd input:placeholder-shown+#cmdgo{opacity:.45}
+.pfoot .runst{display:flex;align-items:center;gap:7px;min-width:0;height:20px;border-radius:10px;padding:0 9px;background:var(--press2);font-size:12px}.pfoot .runst span{opacity:.9}.pfoot .runst.bad span{opacity:1;font-weight:600}.pfoot .runst.bad{background:var(--press)}
 body.nofk #fk,body.nocmd #cmd{display:none} body.nofk.nocmd #bottom{padding:0 0 8px}
 
 /* ───── popups, dialogs, island ───── */

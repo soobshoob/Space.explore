@@ -1,6 +1,6 @@
 """End-to-end check of updates on real Windows; run by .github/workflows/check.yml.
 Usage: python update-test.py <old version> <new version>   (installers built with the feature "e2e" are in ../installer)"""
-import hashlib, http.server, json, os, pathlib, subprocess, sys, threading, time, winreg
+import ctypes, hashlib, http.server, json, os, pathlib, re, subprocess, sys, threading, time, winreg
 from playwright.sync_api import sync_playwright
 
 OLD, NEW = sys.argv[1:3]
@@ -115,6 +115,30 @@ with sync_playwright() as p:
     x.screenshot(path=PICS / "2-failed.png")
     server["bad"] = False
 
+    # Another program works with the window while the user is in a different one: no mouse, no keys, no focus.
+    work = pathlib.Path(r"C:\run test"); work.mkdir()
+    for n, c in (("seven.bat", 7), ("row.bat", 3), ("cmdline.bat", 5)):
+        (work / n).write_text(f"@echo off\necho %~1>{n}.txt\nexit /b {c}\n")
+    chip = "(document.querySelector('.runst')||{innerText:''}).innerText"
+    x.evaluate("__gc.go(0, 'C:\\\\run test')"); x.evaluate("()=>{ __gc.S.act = 0; __gc.S.cfg.cmd = true }"); time.sleep(1)
+    front = lambda: ctypes.windll.user32.GetForegroundWindow()
+    subprocess.Popen(["notepad.exe"]); time.sleep(3); was_front = front()
+    r = subprocess.run([str(EXE), "--run", "seven.bat", "a b"], cwd=work, timeout=30)
+    ok("--run gives the code", until(lambda: re.search(r"seven\.bat: \S+ 7\b", x.evaluate(chip)), 20) and (work / "seven.bat.txt").read_text().strip() == "a b", x.evaluate(chip))
+    ok("and leaves the other window in front", front() == was_front, f"{was_front} {front()}")
+    r = subprocess.run([str(EXE), "--run", "none.bat"], cwd=work, timeout=30)
+    ok("a missing file is told", r.returncode == 2 and until(lambda: "none.bat" in x.evaluate(chip), 10), x.evaluate(chip))
+    x.screenshot(path=PICS / "5-run.png")
+
+    def outside(*a):
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "outside.ps1"), str(pid()[0]), *a], capture_output=True, text=True, timeout=120)
+        print(" outside", a, r.stdout.strip(), r.stderr.strip()[:600], flush=True); return r.returncode == 0
+    ok("a file name can be pressed", outside("press", "row.bat") and until(lambda: re.search(r"row\.bat: \S+ 3\b", x.evaluate(chip)), 20), x.evaluate(chip))
+    label = x.evaluate("[document.querySelector('#cmdi').getAttribute('aria-label'), document.querySelector('#cmdgo').getAttribute('aria-label')]")
+    ok("the command line can be filled", outside("set", label[0], "cmdline.bat z"), "")
+    ok("and run with the button", outside("press", label[1]) and until(lambda: re.search(r"cmdline\.bat z: \S+ 5\b", x.evaluate(chip)), 20), x.evaluate(chip))
+    subprocess.run("taskkill /f /im notepad.exe", shell=True, capture_output=True)
+
     # Analysis of a drive: the ordinary one, and the helper with administrator rights (the runner has them, so Windows does not ask).
     x.evaluate("__gc.S.cfg.scanAdmin = 'no'"); x.evaluate("()=>{ __gc.analysis('C:\\\\') }")
     ok("the helper reads the file table", until(lambda: x.evaluate(invoke, ["usage_exact", {"roots": ["C:\\"]}]).startswith('ok ["C'), 5), "")
@@ -164,7 +188,6 @@ subprocess.run([str(SETUP[OLD]), "/S", "/UPDATE"], timeout=120)
 ok("an open copy closes when asked", installed() == OLD and until(lambda: pid() and pid() != before, 20), str(pid()))
 
 # Something keeps the file for good: after two minutes nothing is changed and the app is open.
-import ctypes
 ok("it closes on request", close())
 k = ctypes.windll.kernel32; k.CreateFileW.restype = ctypes.c_void_p
 held = k.CreateFileW(str(EXE), 0x80000000, 1, None, 3, 0, None)
