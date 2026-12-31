@@ -877,6 +877,7 @@ fn main() {
                         let _ = window.hide();
                     }
                 }
+                WindowEvent::Focused(false) => layout::inactive(window.hwnd().map(|h| h.0 as isize).unwrap_or(0)),
                 // After any resize, scale change or return of the window the backing under the glass is cleared.
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) => {
                     shell::clear_backing(window.hwnd().map(|h| h.0 as isize).unwrap_or(0));

@@ -65,7 +65,9 @@ pub fn enter(main: isize, again: bool) {
 /// The line has closed, or (`away`) the user went to another program.
 pub fn leave(away: bool) {
     let mut s = STATE.lock().unwrap();
-    s.left = None;
+    if !away {
+        s.left = None;
+    }
     let Some((h, before, given)) = s.on.take() else { return };
     let h = HWND(h as *mut _);
     let used = of(h);
@@ -74,12 +76,36 @@ pub fn leave(away: bool) {
     }
     give(h, before);
     s.back = Some((before, Instant::now()));
-    // With one layout for all windows (the usual setting) the program now in front has got ours with the focus.
+    // With one layout for all windows (the usual setting) ours goes along with the focus, and only a moment after it.
     let mut own = windows::core::BOOL(0);
     let known = unsafe { SystemParametersInfoW(SPI_GETTHREADLOCALINPUTSETTINGS, 0, Some(&mut own as *mut _ as *mut _), Default::default()) }.is_ok();
-    if let Some(f) = focus().filter(|f| *f != h && known && !own.as_bool()) {
-        if [used, given].contains(&of(f)) {
-            give(f, before);
+    if !known || own.as_bool() {
+        return;
+    }
+    let h = h.0 as isize;
+    std::thread::spawn(move || {
+        for pause in [0, 40, 60, 100, 150, 200] {
+            std::thread::sleep(Duration::from_millis(pause));
+            // The line is open again: it has a layout of its own.
+            if STATE.lock().unwrap().on.is_some() {
+                return;
+            }
+            let Some(f) = focus() else { continue };
+            if f.0 as isize == h {
+                if away { continue } else { return }
+            }
+            let l = of(f);
+            if l != before && [used, given].contains(&l) {
+                give(f, before);
+            }
         }
+    });
+}
+
+/// The window is no longer active: the page may learn of it late or not at all.
+pub fn inactive(main: isize) {
+    let front = unsafe { GetForegroundWindow() };
+    if !front.is_invalid() && front.0 as isize != main {
+        leave(true);
     }
 }
