@@ -1439,6 +1439,7 @@ function updOffer() {
   const v = S.upd.found; if (!v || updBusy) return;
   updShow(T('Вийшла версія ', 'New version ') + short(v), [LATER(), ABOUT.installed ? [T('Оновити', 'Update'), updGo, true] : updPage(true)]);
 }
+const updWhy = er => /HTTP (403|429)/.test(er) ? T('GitHub просить зачекати: забагато запитів. Спробуйте за годину', 'GitHub asks to wait: too many requests. Try again in an hour') : T('Не вдалося перевірити оновлення: ', 'Could not check for updates: ') + er.replace(/\s+/g, ' ').slice(0, 140);
 async function updCheck(asked) {
   if (updBusy) return; const u = S.upd;
   if (!asked) {
@@ -1450,7 +1451,7 @@ async function updCheck(asked) {
   try {
     const r = await api.call('update_check'); if (updBusy) return; u.next = Date.now() + DAY; u.found = r.newer ? r.version : null; save();
     if (r.newer) { if (asked || Date.now() > (u.later || 0)) updOffer(); } else { updShow(''); if (asked) island(T('У вас найновіша версія: ', 'You have the latest version: ') + short(ABOUT.version)); }
-  } catch (er) { updRetry = Date.now() + HOUR; if (asked) island(T('Не вдалося звʼязатися з GitHub', 'Could not reach GitHub')); }
+  } catch (er) { updRetry = Date.now() + HOUR; if (asked) island(updWhy(String(er))); }
 }
 const updFail = () => updShow(T('Не вдалося оновити', 'The update did not work'), [LATER(), updPage(false), [T('Ще раз', 'Try again'), updGo, true]]);
 /* The installer is here and checked. File operations are waited for; if a dialog is open or something is being typed, the user is asked. */

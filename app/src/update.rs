@@ -6,18 +6,20 @@ use windows::{core::{w, HSTRING, PCWSTR}, Win32::{Networking::WinHttp::*, Securi
 
 pub const NOW: &str = env!("CARGO_PKG_VERSION");
 const API: &str = "https://api.github.com/repos/soobshoob/Space.explore/releases/latest";
+/// The same facts as a small file of the release itself: this address has no limit of requests per hour, the API has.
+const NOTE: &str = "https://github.com/soobshoob/Space.explore/releases/latest/download/update.json";
 const FROM: &str = "https://github.com/soobshoob/Space.explore/releases/download/";
 /// The name on the disk; in a release the file is called SpaceExplore-<version>-setup.exe.
 const FILE: &str = "SpaceExplore-setup.exe";
 const LIMIT: u64 = 200 << 20;
 
 /// Where to ask. Only a build made for the end-to-end check on GitHub Actions can be pointed at another server.
-fn source() -> (String, String) {
+fn source() -> (Vec<String>, String) {
     #[cfg(feature = "e2e")]
     if let Ok(base) = std::env::var("SPACE_EXPLORE_TEST_SERVER") {
-        return (format!("{base}/latest"), format!("{base}/"));
+        return (vec![format!("{base}/latest")], format!("{base}/"));
     }
-    (API.into(), FROM.into())
+    (vec![NOTE.into(), API.into()], FROM.into())
 }
 
 fn parts(v: &str) -> Option<[u32; 3]> {
@@ -121,8 +123,25 @@ fn latest_at(api: &str, from: &str) -> Result<Release, String> {
     read(&serde_json::from_slice(&b).map_err(|e| e.to_string())?, from).ok_or_else(|| "release".into())
 }
 pub fn latest() -> Result<Release, String> {
-    let (api, from) = source();
-    latest_at(&api, &from)
+    let (places, from) = source();
+    first_of(&places, &from)
+}
+/// Asks one place after another. An answer that never came is asked for once more: the network may have just woken up.
+fn first_of(places: &[String], from: &str) -> Result<Release, String> {
+    let mut why = String::from("url");
+    for p in places {
+        for again in [true, false] {
+            match latest_at(p, from) {
+                Ok(r) => return Ok(r),
+                Err(e) => why = e,
+            }
+            if !again || why.starts_with("HTTP") || why == "release" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+        }
+    }
+    Err(why)
 }
 fn sha(f: &mut File) -> Result<String, String> {
     let io = |e: std::io::Error| e.to_string();
@@ -282,5 +301,19 @@ mod tests {
         assert!(load_to(&Release { url: format!("{base}/none"), ..good.clone() }, &d).unwrap_err().contains("404"));
         assert!(!d.exists());
         assert!(latest_at("http://127.0.0.1:1/latest", FROM).is_err());
+        assert_eq!(first_of(&["http://127.0.0.1:1/latest".into(), format!("{base}/none")], FROM), Err("HTTP 404".into()));
+    }
+    /// The real GitHub: the number, the download, the sum. A shared address may be over GitHub's hourly limit; that is not our fault.
+    #[test]
+    fn the_real_release() {
+        let (n, a) = (latest_at(NOTE, FROM), latest_at(API, FROM));
+        println!("note {n:?}\nAPI {a:?}\nboth {:?}", latest());
+        if a != Err("HTTP 403".into()) && a != Err("HTTP 429".into()) {
+            let r = a.unwrap();
+            let d = std::env::temp_dir().join(format!("space-real-{}", std::process::id()));
+            load_to(&r, &d).unwrap();
+            *READY.lock().unwrap() = None;
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }
