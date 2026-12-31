@@ -61,6 +61,7 @@
 | **Бічна панель** | Обране, місця, диски, недавні папки й файли. Розділи можна переставляти й ховати. |
 | **Файли** | Копіювання, переміщення, видалення й перейменування механізмом Windows, але без його вікон: перебіг, запит у разі збігу імен і помилки показує саме вікно програми. |
 | **Пошук** | Ctrl Shift P: команди, перехід за шляхом, файли. `f ім'я` — у поточній папці, `fa ім'я` — на всьому комп'ютері за індексом імен у пам'яті. |
+| **Запуск** | Командний рядок із кнопкою; після .bat, .cmd і консольних програм у рядку стану видно код завершення. `SpaceExplore.exe --run "шлях"` запускає файл у вже відкритому вікні, не забираючи фокус. Кнопки й імена файлів доступні програмам екранного доступу та помічникам. |
 | **Виділення** | Ctrl-клацання, Insert, маски, прямокутник мишею. Клацання будь-де знімає виділення. |
 | **Кошик** | Відкривається в панелі: відновити, видалити назавжди, очистити. |
 | **Архіви** | NanaZip або 7-Zip: пункти в меню файлу, Alt F5 і Alt F9. |
@@ -138,6 +139,7 @@ F1 lists all keys. Settings are kept in `%LocalAppData%\SpaceExplore\state.json`
 | **Sidebar** | Favorites, places, drives, recent folders and files. Sections can be reordered and hidden. |
 | **Files** | Copy, move, delete and rename through the Windows mechanism, without its windows: progress, the question about same-named files and failures are shown inside the app. |
 | **Search** | Ctrl Shift P: commands, go to path, files. `f name` searches the current folder, `fa name` the whole computer through an in-memory name index. |
+| **Running** | A command line with a button; after .bat, .cmd and console programs the status line shows the exit code. `SpaceExplore.exe --run "path"` runs a file through the open window without taking the focus. Buttons and file names can be pressed by screen readers and assistants. |
 | **Selection** | Ctrl-click, Insert, masks, a rectangle dragged with the mouse. A click anywhere clears it. |
 | **Recycle Bin** | Opens in a panel: restore, delete permanently, empty. |
 | **Archives** | NanaZip or 7-Zip: items in the file menu, Alt F5 and Alt F9. |
