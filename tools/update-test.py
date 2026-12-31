@@ -143,6 +143,45 @@ with sync_playwright() as p:
     ok("and run with the button", outside("press", label[1]) and until(lambda: re.search(r"cmdline\.bat z: \S+ 5\b", x.evaluate(chip)), 20), x.evaluate(chip))
     subprocess.run("taskkill /f /im notepad.exe", shell=True, capture_output=True)
 
+    # The search line: English while it is open, the earlier layout afterwards. Real keys, a real second layout.
+    u = ctypes.windll.user32
+    u.LoadKeyboardLayoutW.restype = u.GetKeyboardLayout.restype = ctypes.c_void_p; u.GetForegroundWindow.restype = ctypes.c_void_p
+    u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]; u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    u.SetForegroundWindow.argtypes = [ctypes.c_void_p]; u.LoadKeyboardLayoutW("00000409", 0); RU = u.LoadKeyboardLayoutW("00000419", 0)
+    class GUI(ctypes.Structure): _fields_ = [("size", ctypes.c_uint), ("flags", ctypes.c_uint)] + [(n, ctypes.c_void_p) for n in ("active", "focus", "capture", "menu", "move", "caret")] + [("rect", ctypes.c_long * 4)]
+    def focus():
+        g = GUI(); g.size = ctypes.sizeof(GUI); u.GetGUIThreadInfo(0, ctypes.byref(g)); return g.focus or g.active
+    lang = lambda: (u.GetKeyboardLayout(u.GetWindowThreadProcessId(focus(), None)) or 0) & 0x3ff
+    def key(*vks):
+        for v in vks: u.keybd_event(v, u.MapVirtualKeyW(v, 0), 0, 0)
+        for v in reversed(vks): u.keybd_event(v, u.MapVirtualKeyW(v, 0), 2, 0)
+        time.sleep(0.15)
+    def to_front(want):
+        found = []
+        @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        def each(h, _):
+            n = ctypes.c_ulong(); u.GetWindowThreadProcessId(h, ctypes.byref(n))
+            if n.value in want and u.IsWindowVisible(ctypes.c_void_p(h)) and u.GetWindowTextLengthW(ctypes.c_void_p(h)): found.append(h)
+            return 1
+        u.EnumWindows(each, None)
+        for h in found:
+            key(0x12); u.SetForegroundWindow(h); time.sleep(1)
+            if u.GetForegroundWindow() == h: return True
+        print(" no front", want, found); return False
+    typed = lambda: x.evaluate("(document.querySelector('.palette input')||{value:null}).value")
+    ok("the window is in front", to_front(pid())); key(0x1B); x.evaluate("window.focus()")
+    u.PostMessageW(focus(), 0x50, 0, RU); ok("Russian to begin with", until(lambda: lang() == 0x19, 5), lang())
+    key(0x11, 0x10, 0x50); time.sleep(0.5); key(0x47); key(0x48); ok("the line starts in English", typed() == "gh" and lang() == 9, f"{typed()} {lang()}")
+    u.PostMessageW(focus(), 0x50, 0, RU); time.sleep(0.5); key(0x47); ok("the user can switch inside it", typed() == "gh\u043f", ascii(typed()))
+    u.PostMessageW(focus(), 0x50, 0, u.LoadKeyboardLayoutW("00000409", 0)); time.sleep(0.5)
+    key(0x1B); ok("closed: Russian again", typed() is None and until(lambda: lang() == 0x19, 3), lang())
+    key(0x11, 0x10, 0x50); time.sleep(0.5); mid = lang()
+    pad = subprocess.Popen(["notepad.exe"]); time.sleep(3); ok("another program gets Russian", mid == 9 and lang() == 0x19 and u.GetForegroundWindow() is not None, f"{mid} {lang()}")
+    to_front(pid()); time.sleep(0.5); key(0x47); ok("back in the line: English", typed() == "g", f"{ascii(typed())} {lang()}")
+    key(0x1B); ok("and Russian after it", until(lambda: lang() == 0x19, 3), lang())
+    x.evaluate("__gc.S.cfg.palEn = false"); key(0x11, 0x10, 0x50); time.sleep(0.5); key(0x47); ok("switched off: nothing changes", typed() == "\u043f", ascii(typed())); key(0x1B); x.evaluate("__gc.S.cfg.palEn = true")
+    pad.kill(); subprocess.run("taskkill /f /im notepad.exe", shell=True, capture_output=True)
+
     # Analysis of a drive: the ordinary one, and the helper with administrator rights (the runner has them, so Windows does not ask).
     x.evaluate("__gc.S.cfg.scanAdmin = 'no'"); x.evaluate("()=>{ __gc.analysis('C:\\\\') }")
     ok("the helper reads the file table", until(lambda: x.evaluate(invoke, ["usage_exact", {"roots": ["C:\\"]}]).startswith('ok ["C'), 5), "")

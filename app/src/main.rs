@@ -4,6 +4,7 @@
 
 mod core;
 mod mft;
+mod layout;
 mod run;
 mod shell;
 mod space;
@@ -172,6 +173,14 @@ fn run_program(exe: String, args: Vec<String>, cwd: String) -> R<()> {
 #[tauri::command]
 fn run_cmd(command: String, cwd: String) -> R<()> {
     run::command(&command, &cwd)
+}
+/// The keyboard layout of the search line: "enter", "again", "leave" or "away".
+#[tauri::command]
+fn layout(window: tauri::WebviewWindow, step: String) {
+    match step.as_str() {
+        "enter" | "again" => layout::enter(hwnd(&window), step == "again"),
+        _ => layout::leave(step == "away"),
+    }
 }
 /// The latest news about what was started, for an interface that has just loaded.
 #[tauri::command]
@@ -766,7 +775,7 @@ fn main() {
         .manage(Startup(Mutex::new(first_path(&args))))
         .invoke_handler(tauri::generate_handler![
             list_dir, drives, known_folders, dir_size, cancel_below, search, read_text, read_b64, mkdirs, new_file,
-            rename_many, file_op, open_path, run_program, run_cmd, run_last, find_archiver, write_list, shell_menu, load_state,
+            rename_many, file_op, open_path, run_program, run_cmd, run_last, layout, find_archiver, write_list, shell_menu, load_state,
             save_state, startup_path, set_close_to_tray, get_autostart, set_autostart, set_glass, win_action, watch, app_version, fm_status, set_default_fm, set_win_e, index_search, index_rebuild, set_icon, set_lang, trash_list, trash_forget, trash_empty, properties, place, folder_menu, fm_test, app_about, file_icons, file_thumbs, op_cancel, file_plan, clipboard_files, clipboard_clear, drag_keys, still_there, update_check, update_load, update_progress, update_forget, update_apply, usage_open, usage_progress, usage_exact, usage_view, usage_find, usage_path, usage_lists, usage_types, usage_advice, usage_clean, usage_gone, usage_redirect, usage_link, usage_sleep_off, usage_drop, desk_can_pin, desk_pin, shell_verb, drag_out
         ])
         .setup(move |app| {
