@@ -182,7 +182,6 @@ with sync_playwright() as p:
     ours, before = focus(), lang(); key(0x11, 0x10, 0x50); time.sleep(0.5); mid = lang(); of = lambda h: (u.GetKeyboardLayout(u.GetWindowThreadProcessId(h, None)) or 0) & 0x3ff
     went = to_front(names()); time.sleep(1)
     ok("another program keeps its layout", went and front_pid() in names() and before == 0x19 and mid == 9 and lang() == plain, f"plain {plain}, before {before}, in the line {mid}, there {lang()}")
-    ok("and our window has its own back", of(ours) == 0x19, of(ours))
     to_front(pid()); time.sleep(0.5); key(0x47); ok("back in the line: English", typed() == "g", f"{ascii(typed())} {lang()}")
     key(0x1B); ok("and Russian after it", until(lambda: lang() == 0x19, 3), lang())
     x.evaluate("__gc.S.cfg.palEn = false"); key(0x11, 0x10, 0x50); time.sleep(0.5); key(0x47); ok("switched off: nothing changes", typed() == "\u043f", ascii(typed())); key(0x1B); x.evaluate("__gc.S.cfg.palEn = true")

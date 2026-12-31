@@ -15,8 +15,8 @@ struct State {
     on: Option<(isize, isize, isize)>,
     /// The layout given back last, and when: Windows applies it a moment later.
     back: Option<(isize, Instant)>,
-    /// The layout in use when the line was left for another program.
-    left: Option<isize>,
+    /// The line was left for another program: the layout in use there, and the earlier one still to be given back.
+    left: Option<(isize, isize)>,
 }
 static STATE: Mutex<State> = Mutex::new(State { on: None, back: None, left: None });
 
@@ -93,12 +93,14 @@ fn enter(main: isize, again: bool) {
         _ => of(h),
     };
     let left = s.left.take().filter(|_| again);
-    let Some(want) = left.or_else(english) else { return };
-    if want == now || left.is_none() && is_english(now) {
+    // An inactive window may have kept the layout of the line: then the earlier one is the one remembered.
+    let before = left.filter(|(used, _)| *used == of(h)).map_or(now, |(_, b)| b);
+    let Some(want) = left.map(|(used, _)| used).or_else(english) else { return };
+    if want == before || left.is_none() && is_english(before) {
         return;
     }
     give(h, want);
-    s.on = Some((h.0 as isize, now, want));
+    s.on = Some((h.0 as isize, before, want));
 }
 
 /// Gives the earlier layout back: the line has closed, or (`away`) the user went to another program.
@@ -111,7 +113,7 @@ fn leave(away: bool) {
     let h = HWND(h as *mut _);
     let used = of(h);
     if away {
-        s.left = Some(used);
+        s.left = Some((used, before));
     }
     give(h, before);
     s.back = Some((before, Instant::now()));
