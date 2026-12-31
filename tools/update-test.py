@@ -175,8 +175,14 @@ with sync_playwright() as p:
     u.PostMessageW(focus(), 0x50, 0, RU); time.sleep(0.5); key(0x47); ok("the user can switch inside it", typed() == "gh\u043f", ascii(typed()))
     u.PostMessageW(focus(), 0x50, 0, u.LoadKeyboardLayoutW("00000409", 0)); time.sleep(0.5)
     key(0x1B); ok("closed: Russian again", typed() is None and until(lambda: lang() == 0x19, 3), lang())
-    key(0x11, 0x10, 0x50); time.sleep(0.5); mid = lang()
-    pad = subprocess.Popen(["notepad.exe"]); time.sleep(3); ok("another program gets Russian", mid == 9 and lang() == 0x19 and u.GetForegroundWindow() is not None, f"{mid} {lang()}")
+    # Another program must be the same as if the line had never been open.
+    pad = subprocess.Popen(["notepad.exe"]); time.sleep(3); names = lambda: [int(v) for v in re.findall(r'"notepad\.exe","(\d+)"', subprocess.run('tasklist /fo csv /nh', shell=True, capture_output=True, text=True).stdout.lower())]
+    front_pid = lambda: (lambda n: (u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(n)), n.value)[1])(ctypes.c_ulong())
+    ok("notepad is in front", to_front(names())); plain = lang(); ok("and we are again", to_front(pid())); x.evaluate("window.focus()"); time.sleep(0.3)
+    ours, before = focus(), lang(); key(0x11, 0x10, 0x50); time.sleep(0.5); mid = lang(); of = lambda h: (u.GetKeyboardLayout(u.GetWindowThreadProcessId(h, None)) or 0) & 0x3ff
+    went = to_front(names()); time.sleep(0.5)
+    ok("another program keeps its layout", went and front_pid() in names() and before == 0x19 and mid == 9 and lang() == plain, f"plain {plain}, before {before}, in the line {mid}, there {lang()}")
+    ok("and our window has its own back", of(ours) == 0x19, of(ours))
     to_front(pid()); time.sleep(0.5); key(0x47); ok("back in the line: English", typed() == "g", f"{ascii(typed())} {lang()}")
     key(0x1B); ok("and Russian after it", until(lambda: lang() == 0x19, 3), lang())
     x.evaluate("__gc.S.cfg.palEn = false"); key(0x11, 0x10, 0x50); time.sleep(0.5); key(0x47); ok("switched off: nothing changes", typed() == "\u043f", ascii(typed())); key(0x1B); x.evaluate("__gc.S.cfg.palEn = true")
