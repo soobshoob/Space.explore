@@ -133,7 +133,9 @@ with sync_playwright() as p:
     def outside(*a):
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "outside.ps1"), str(pid()[0]), *a], capture_output=True, text=True, timeout=120)
         print(" outside", a, r.stdout.strip(), r.stderr.strip()[:600], flush=True); return r.returncode == 0
-    ok("a file name can be pressed", outside("press", "row.bat") and until(lambda: re.search(r"row\.bat: \S+ 3\b", x.evaluate(chip)), 20), x.evaluate(chip))
+    x.evaluate("()=>{ window.__ev = []; for (const t of ['pointerdown','mousedown','mouseup','click','focusin']) window.addEventListener(t, e => __ev.push([t, e.detail, e.pointerType, e.isTrusted, e.screenX, e.clientX, e.target.className || e.target.tagName, e.target.getAttribute && e.target.getAttribute('role')].join(',')), true) }")
+    pressed = outside("press", "row.bat"); time.sleep(2); print(" events", x.evaluate("__ev"), flush=True)
+    ok("a file name can be pressed", pressed and until(lambda: re.search(r"row\.bat: \S+ 3\b", x.evaluate(chip)), 20), x.evaluate(chip))
     label = x.evaluate("[document.querySelector('#cmdi').getAttribute('aria-label'), document.querySelector('#cmdgo').getAttribute('aria-label')]")
     ok("the command line can be filled", outside("set", label[0], "cmdline.bat z"), "")
     ok("and run with the button", outside("press", label[1]) and until(lambda: re.search(r"cmdline\.bat z: \S+ 5\b", x.evaluate(chip)), 20), x.evaluate(chip))

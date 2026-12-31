@@ -177,21 +177,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("se run & {}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bat = dir.join("one two.bat");
-        std::fs::write(&bat, "@echo off\r\ncd > where.txt\r\necho %~1#%~2> args.txt\r\nexit /b 7\r\n").unwrap();
+        std::fs::write(&bat, "@echo off\r\ncd > where.txt\r\necho \"%~1#%~2\"> args.txt\r\nexit /b 7\r\n").unwrap();
         let (b, d) = (bat.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned());
 
         shell::with_com(|| launch(0, &b, &v(&["a b", "c&d"]), "", true)).unwrap();
         let r = code_of("one two.bat");
         assert_eq!((r.state, r.code), ("done", Some(7)));
         assert_eq!(std::fs::read_to_string(dir.join("where.txt")).unwrap().trim(), d);
-        assert_eq!(std::fs::read_to_string(dir.join("args.txt")).unwrap().trim(), "a b#c&d");
+        assert_eq!(std::fs::read_to_string(dir.join("args.txt")).unwrap().trim(), "\"a b#c&d\"");
 
         // The command line: the console stays open, the code comes all the same.
         for (cmd, code) in [("\"one two.bat\" x \"y z\"", 7), ("cmd /c exit 5", 5), ("ver", 0), ("no-such-program-at-all", 9009), ("exit 4", 4), ("ver | find \"nothing like this\"", 1)] {
             command(cmd, &d).unwrap();
             assert_eq!(code_of(cmd).code, Some(code), "{cmd}");
         }
-        assert_eq!(std::fs::read_to_string(dir.join("args.txt")).unwrap().trim(), "x#y z");
+        assert_eq!(std::fs::read_to_string(dir.join("args.txt")).unwrap().trim(), "\"x#y z\"");
 
         assert!(shell::with_com(|| launch(0, &format!("{d}\\missing.bat"), &[], "", true)).is_err());
         assert_eq!(code_of("missing.bat").state, "fail");
