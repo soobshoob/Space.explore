@@ -165,7 +165,7 @@ with sync_playwright() as p:
             return 1
         u.EnumWindows(each, None)
         for h in found:
-            key(0x12); u.SetForegroundWindow(h); time.sleep(1)
+            key(0xE8); u.SetForegroundWindow(h); time.sleep(1)   # any input allows the change; Alt would open the window menu
             if u.GetForegroundWindow() == h: return True
         print(" no front", want, found); return False
     typed = lambda: x.evaluate("(document.querySelector('.palette input')||{value:null}).value")
@@ -185,7 +185,7 @@ with sync_playwright() as p:
     def cls(h):
         b = ctypes.create_unicode_buffer(100); u.GetClassNameW(ctypes.c_void_p(h), b, 100); return b.value
     def where(t): print("  ", t, "front", cls(u.GetForegroundWindow()), front_pid(), "focus", cls(focus()), "page", x.evaluate("document.activeElement.tagName + ' ' + document.hasFocus()"), ascii(typed()), flush=True)
-    back = to_front(pid()); time.sleep(0.5); where("back"); back_lang = lang(); key(0x47); where("a key")
+    key(0x12, 0x09); time.sleep(1.5); back = front_pid() in pid(); print("   Alt+Tab", back, flush=True); back = back or to_front(pid()); where("back"); back_lang = lang(); key(0x47); where("a key")
     if not typed(): time.sleep(1); key(0x47); where("again")
     if not typed(): x.evaluate("document.querySelector('.palette input').focus()"); key(0x47); where("page focus")
     if not typed():

@@ -33,6 +33,7 @@ jobs:
           }
           "OLD=$old" >> $env:GITHUB_ENV
       - name: Update
+        timeout-minutes: 12
         shell: pwsh
         run: |
           pip install playwright | Select-Object -Last 1
