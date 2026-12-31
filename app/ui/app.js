@@ -1036,6 +1036,10 @@ document.addEventListener('keydown', e => {
 });
 
 /* ═════════ mouse ═════════ */
+/* Pressed through UI Automation, not with the mouse: Windows then sends a press with the count zero and no release,
+   so whatever the press has begun (dragging, a selection rectangle) is called off at once. */
+let outside = false;
+document.addEventListener('mousedown', e => { outside = e.isTrusted && e.detail === 0; if (outside) window.dispatchEvent(new PointerEvent('pointercancel')); }, true);
 document.addEventListener('mousedown', e => { const top = UI[UI.length - 1]; if (top && top.pop && !top.el.contains(e.target)) { closeTop(); if (e.target.closest('[data-menu],[data-drv],[data-hot],[data-hist],#pal')) { window._skip = true; setTimeout(() => window._skip = false, 0); } } }, true);
 win.addEventListener('click', e => {
   if (window._skip || window._marq || UI.length) return; const q = s => e.target.closest(s); let x;
@@ -1062,8 +1066,8 @@ win.addEventListener('click', e => {
   if (q('.crumbs')) return editPath(p);
   if (x = q('[data-sort]')) return sortBy(x.dataset.sort, p);
   if (!q('.r') && q('.list')) { if (e.detail >= 2) return up(p); if (t.sel.size) { t.sel.clear(); scheduleDraw(); } return; }
-  // No mouse behind the click (its count is zero): a screen reader or another program pressed the name, which opens it.
-  if (e.detail === 0 && (x = q('.r')) && q('[role=link]')) { t.cur = +x.dataset.i; setCur(p, t.cur); return openEntry(p); }
+  // A screen reader or another program pressed the name: that opens it.
+  if ((outside || e.detail === 0) && (x = q('.r')) && q('[role=link]')) { t.cur = +x.dataset.i; setCur(p, t.cur); return openEntry(p); }
   if (x = q('.r')) { const i = +x.dataset.i; if (e.ctrlKey) { const n = t.e[i]; if (!n.up) { const f = full(n); t.sel.has(f) ? t.sel.delete(f) : t.sel.add(f); } }
     else if (e.shiftKey) { const a = Math.min(t.cur, i), b = Math.max(t.cur, i); for (let k = a; k <= b; k++) if (!t.e[k].up) t.sel.add(full(t.e[k])); }
     // Double click: counted on the second press, because the first one redraws the row.
