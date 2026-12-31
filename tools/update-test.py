@@ -182,7 +182,15 @@ with sync_playwright() as p:
     ours, before = focus(), lang(); key(0x11, 0x10, 0x50); time.sleep(0.5); mid = lang(); of = lambda h: (u.GetKeyboardLayout(u.GetWindowThreadProcessId(h, None)) or 0) & 0x3ff
     went = to_front(names()); time.sleep(1)
     ok("another program keeps its layout", went and front_pid() in names() and before == 0x19 and mid == 9 and lang() == plain, f"plain {plain}, before {before}, in the line {mid}, there {lang()}")
-    to_front(pid()); time.sleep(0.5); key(0x47); ok("back in the line: English", typed() == "g", f"{ascii(typed())} {lang()}")
+    def cls(h):
+        b = ctypes.create_unicode_buffer(100); u.GetClassNameW(ctypes.c_void_p(h), b, 100); return b.value
+    def where(t): print("  ", t, "front", cls(u.GetForegroundWindow()), front_pid(), "focus", cls(focus()), "page", x.evaluate("document.activeElement.tagName + ' ' + document.hasFocus()"), ascii(typed()), flush=True)
+    back = to_front(pid()); time.sleep(0.5); where("back"); back_lang = lang(); key(0x47); where("a key")
+    if not typed(): time.sleep(1); key(0x47); where("again")
+    if not typed(): x.evaluate("document.querySelector('.palette input').focus()"); key(0x47); where("page focus")
+    if not typed():
+        b = x.locator(".palette input").bounding_box(); x.mouse.click(b["x"] + 50, b["y"] + 10); key(0x47); where("after a click")
+    ok("back in the line: English", back and back_lang == 9 and typed() == "g", f"{ascii(typed())} {back_lang}")
     key(0x1B); ok("and Russian after it", until(lambda: lang() == 0x19, 3), lang())
     x.evaluate("__gc.S.cfg.palEn = false"); key(0x11, 0x10, 0x50); time.sleep(0.5); key(0x47); ok("switched off: nothing changes", typed() == "\u043f", ascii(typed())); key(0x1B); x.evaluate("__gc.S.cfg.palEn = true")
     pad.kill(); subprocess.run("taskkill /f /im notepad.exe", shell=True, capture_output=True)
