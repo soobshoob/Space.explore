@@ -224,7 +224,7 @@ with sync_playwright() as p:
     ok("folders are set", x.evaluate(folders) == was, was)
 
     before = pid()
-    x.click("#upd .tap"); time.sleep(0.5); told = x.evaluate("document.querySelector('.dlg.news').innerText"); x.screenshot(path=PICS / "6-news.png")
+    x.evaluate("__gc.updCheck(true)"); time.sleep(1); x.click("#upd .tap"); time.sleep(0.5); told = x.evaluate("document.querySelector('.dlg.news').innerText"); x.screenshot(path=PICS / "6-news.png")
     ok("the notice tells what is new", "9.10" in told and "<b>" in told and old_short not in told, ascii(told))
     x.click(".dlg.news [data-ok]")
     ok("replaced and opened again", until(lambda: installed() == NEW and pid() and pid() != before, 90), str(pid()))
