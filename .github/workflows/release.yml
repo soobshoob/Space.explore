@@ -39,12 +39,8 @@ jobs:
           & $mk "/DVERSION=${{ steps.v.outputs.version }}" installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Compress-Archive -Path dist\* -DestinationPath "SpaceExplore-${{ steps.v.outputs.version }}-portable.zip"
-          # What the app needs to know about the release, in the form of GitHub's own answer.
-          $v = "${{ steps.v.outputs.version }}"; $n = "SpaceExplore-$v-setup.exe"; $f = Get-Item "installer/$n"
-          $sum = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
-          $asset = [ordered]@{ name = $n; size = $f.Length; digest = "sha256:$sum"; browser_download_url = "https://github.com/soobshoob/Space.explore/releases/download/v$v/$n" }
-          [ordered]@{ tag_name = "v$v"; assets = @($asset) } | ConvertTo-Json -Depth 4 | Set-Content update.json -Encoding utf8NoBOM
-          Get-Content update.json
+          # What the app needs to know about the release, in the form of GitHub's own answer, and the text for its page.
+          $v = "${{ steps.v.outputs.version }}"; node tools/release.mjs $v "installer/SpaceExplore-$v-setup.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem dist, installer/*.exe, *.zip, update.json | Format-Table Name, Length
       # The app looks for the installer under exactly this name: see app/src/update.rs.
       - name: Publish
@@ -54,4 +50,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.v.outputs.version }}"
-          gh release create "v$v" "installer/SpaceExplore-$v-setup.exe" "SpaceExplore-$v-portable.zip" update.json --target "$env:GITHUB_SHA" --title "Space.explore $v" --notes "Installer: SpaceExplore-$v-setup.exe. No administrator rights needed; Windows may warn about an unknown publisher because the file is not signed. Portable: unpack the zip into one folder. Terms: LICENSE.md, LICENSE.uk.md."
+          gh release create "v$v" "installer/SpaceExplore-$v-setup.exe" "SpaceExplore-$v-portable.zip" update.json --target "$env:GITHUB_SHA" --title "Space.explore $v" --notes-file notes.md

@@ -619,10 +619,19 @@ fn app_version() -> &'static str {
 struct Update {
     version: String,
     newer: bool,
+    /// What is new since this copy; empty when only GitHub's own answer was at hand.
+    news: Vec<update::News>,
 }
 #[tauri::command]
 async fn update_check() -> R<Update> {
-    blocking(|| update::latest().map(|r| Update { newer: update::newer(&r.version, update::NOW), version: r.version })).await
+    blocking(|| {
+        update::latest().map(|r| Update {
+            newer: update::newer(&r.version, update::NOW),
+            version: r.version,
+            news: r.news.into_iter().filter(|n| update::newer(&n.v, update::NOW)).collect(),
+        })
+    })
+    .await
 }
 /// Only the copy put in place by the installer can be updated by it.
 #[tauri::command]

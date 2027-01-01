@@ -833,7 +833,7 @@ function settings() {
    <div class="fld page"><label>${L(171)}</label>${seg('c-qs', [['letters', L(210)], ['cmd', L(211)]], c.qs)}<label>${T('Розкладка в Ctrl+Shift+P', 'Layout in Ctrl+Shift+P')}</label>${yn('c-palEn', c.palEn !== false, T('Спершу англійська', 'English first'), T('Не змінювати', 'As it was'))}<label>${L(172)}</label>${seg('c-rclick', [['menu', L(212)], ['select', L(213)]], c.rclick)}<label>${L(173)}</label>${yn('c-recycle', c.recycle, L(214), L(215))}<label>${L(174)}</label>${yn('c-confirmDel', c.confirmDel)}<label>${L(175)}</label><input class="in" id="c-editor" value="${esc(c.editor)}" placeholder="${L(176)}"></div>
    <div class="fld page"><label>${L(177)}</label>${yn('c-tray', c.tray, L(216), L(217))}<label>${L(178)}</label>${seg('c-auto', [['1', L(218)], ['0', L(152)]], 0)}<label>${L(179)}</label>${seg('c-deffm', [['1', L(151)], ['0', L(152)]], 0)}<label>${L(180)}</label>${seg('c-wine', [['1', L(151)], ['0', L(152)]], 0)}<label></label><span class="hint" style="margin:-4px 0 0">${L(181)}</span><label></label><span><button class="pill" id="fmtest">${LANG === 'en' ? 'Test…' : 'Перевірити…'}</button></span><label>${L(182)}</label><span id="s-arch">${ARCH ? esc(ARCH.name) + L(219) : L(136)}</span><label>${L(183)}</label><span id="ver">…</span><label>${L(184)}</label><span id="s-file">%LocalAppData%\\SpaceExplore\\state.json</span><label></label><span class="hint" style="margin:0">${L(185)}</span></div>
    <div class="fld page"><label></label><div style="display:flex;align-items:center;gap:12px;margin-bottom:4px"><span class="logo" style="color:var(--acc)">${LOGO.replace('width="24" height="24"', 'width="38" height="38"')}</span><b style="font-size:17px">Space.explore</b></div>
-     <label>${L(183)}</label><span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span id="ab-ver">…</span><button class="pill" id="ab-upd">${T('Перевірити оновлення', 'Check for updates')}</button></span><label>${T('Повідомляти про оновлення', 'Tell me about updates')}</label>${yn('c-upd', c.upd)}<label>${LANG === 'en' ? 'Edition' : 'Варіант'}</label><span id="ab-kind">…</span><label>${LANG === 'en' ? 'Location' : 'Розташування'}</label><span id="ab-path" style="opacity:.7;word-break:break-all;user-select:text">…</span>
+     <label>${L(183)}</label><span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span id="ab-ver">…</span><button class="pill" id="ab-upd">${T('Перевірити оновлення', 'Check for updates')}</button><a href="#" id="ab-news">${T('Що нового', 'What is new')}</a></span><label>${T('Повідомляти про оновлення', 'Tell me about updates')}</label>${yn('c-upd', c.upd)}<label>${LANG === 'en' ? 'Edition' : 'Варіант'}</label><span id="ab-kind">…</span><label>${LANG === 'en' ? 'Location' : 'Розташування'}</label><span id="ab-path" style="opacity:.7;word-break:break-all;user-select:text">…</span>
      <label>${LANG === 'en' ? 'Developer' : 'Розробник'}</label><span id="s-dev">soobshoob</span><label>${T('Ліцензія', 'License')}</label><span>${T('Безкоштовна, продаж заборонено', 'Free of charge, not for sale')} · <a href="#" id="ab-lic">${T('Умови', 'Terms')}</a></span><label>${T('Команди', 'Commands')}</label><span>${plural(CMDS.filter(x => x.run).length, 'команда', 'команди', 'команд').replace(/ коман.*/, LANG === 'en' ? ' commands' : '$&')}, ${T('з клавішами', 'with keys')}: ${CMDS.filter(x => x.run && x.keys).length} · <a href="#" id="ab-cmds">${T('Переглянути всі', 'See them all')}</a></span><label>GitHub</label><span><button class="pill" id="ab-git">github.com/soobshoob/space.explore</button></span>
      <label></label><span class="hint" style="margin:0">${LANG === 'en' ? 'A two-panel file manager of the Space family.' : 'Двопанельний файловий менеджер родини Space.'}</span></div>
    </div></div>`,
@@ -848,6 +848,7 @@ function settings() {
       api.call('get_autostart').then(on => { const sg = $('#c-auto', el); if (!sg) return; sg.dataset.v = on ? '1' : '0'; $$('button', sg).forEach(b => b.classList.toggle('on', b.dataset.v === sg.dataset.v)); segSync(el); }).catch(() => {});
       $('#fmtest', el).onclick = fmTest;
       $('#ab-upd', el).onclick = () => updCheck(true);
+      $('#ab-news', el).onclick = ev => { ev.preventDefault(); news(NEWS); };
       $('#ab-cmds', el).onclick = ev => { ev.preventDefault(); help(); };
       $('#ab-lic', el).onclick = ev => { ev.preventDefault(); api.call('open_path', { path: 'https://github.com/soobshoob/space.explore/blob/main/' + T('LICENSE.uk.md', 'LICENSE.md'), verb: '' }).catch(fail); };
       $('#ab-git', el).onclick = () => api.call('open_path', { path: 'https://github.com/soobshoob/space.explore', verb: '' }).catch(fail);
@@ -885,7 +886,7 @@ function swap() { S.panels.reverse(); S.act = 1 - S.act; $$('.panel').forEach(e 
 const SET_ICONS = { 'c-icons': 'img', 'c-lang': 'net', 'c-theme': 'sun', 'c-color': 'paint', 'c-logo2': 'app', 'c-glass': 'layers', 'c-alpha': 'half', 'c-panes': 'cols', 'c-dense': 'rows', 'c-fresh': 'hist', 'c-selmark': 'check', 'c-side': 'side', 'c-cmd': 'term', 'c-fk': 'keyb', 'c-motion': 'motion',
   'c-hidden': 'eye', 'c-system': 'gear', 'c-dirSize': 'folder', 'c-units': 'ruler', 'c-dirsFirst': 'folderp', 'c-date': 'cal', 'c-perDir': 'sort', 'c-photo': 'img', 'c-qs': 'text', 'c-palEn': 'keyb', 'c-rclick': 'mouse', 'c-recycle': 'trash', 'c-confirmDel': 'info', 'c-editor': 'pen',
   'c-tray': 'tray', 'c-auto': 'power', 'c-deffm': 'folder', 'c-wine': 'win', 's-arch': 'arc', ver: 'info', 's-file': 'file', 'ab-ver': 'info', 'c-upd': 'bell', 'ab-kind': 'app', 'ab-path': 'folder', 's-dev': 'user', 'ab-lic': 'file', 'ab-cmds': 'keyb', 'ab-git': 'code' };
-const CMD_ICONS = {"open": "play", "analysis": "drive", "update": "down", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
+const CMD_ICONS = {"open": "play", "analysis": "drive", "update": "down", "news": "info", "undo": "back", "print": "file", "admin": "power", "restoreall": "back", "binprops": "info", "thispc": "usb", "network": "net", "mapdrive": "net", "eject": "usb", "trash": "trash", "emptybin": "trash", "view": "eye", "edit": "pen", "copy": "copy", "move": "move", "rename": "text", "mkdir": "folderp", "mkfile": "filep", "delete": "trash", "wipe": "trash", "props": "info", "openwith": "dots", "pack": "arc", "unpack": "arc", "mrename": "text", "color": "drop", "menu": "dots", "copypath": "link", "exit": "x", "quit": "power", "selall": "check", "selnone": "mask", "selmask": "mask", "unselmask": "mask", "selinv": "swap", "selone": "check", "selsize": "check", "calc": "info", "compare": "eq", "search": "search", "hot": "star", "hist": "hist", "back": "back", "fwd": "fwd", "parent": "up", "root": "drive", "swap": "swap", "same": "cols", "sync": "refresh", "drvL": "drive", "drvR": "drive", "cmdline": "term", "term": "term", "explorer": "folder", "refresh": "refresh", "palette": "search", "findhere": "search", "findall": "search", "reindex": "refresh", "newfile": "filep", "clipcut": "move", "clipcopy": "copy", "clippaste": "filep", "panes": "cols", "addr": "text", "trash": "trash", "emptybin": "trash", "help": "keyb", "settings": "wrench", "sidebar": "side", "full": "list", "brief": "grid", "sname": "sort", "sext": "sort", "sdate": "sort", "ssize": "sort", "qview": "eye", "branch": "list", "hidden": "eye", "tnew": "plus", "tclose": "x", "tnext": "fwd", "tprev": "back"};
 /* ═════════ command registry: one list for keys, menus and command search ═════════ */
 const NO_TRASH = new Set(['print', 'admin', 'clippaste', 'newfile', 'edit', 'copy', 'move', 'rename', 'mkdir', 'mkfile', 'props', 'openwith', 'pack', 'unpack', 'mrename', 'color', 'calc', 'selsize', 'compare', 'sync', 'term', 'search', 'findhere', 'branch', 'hot', 'copypath']);
 const CMDS = [
@@ -931,6 +932,7 @@ const CMDS = [
   ['clipcut', L(332), L(40), 'Ctrl+X', () => clip('cut')], ['clipcopy', L(333), L(40), 'Ctrl+C', () => clip('copy')], ['clippaste', L(334), L(40), 'Ctrl+V', clipPaste],
   ['analysis', T('Аналіз диска', 'Drive analysis'), L(42), 'Ctrl+Shift+A', () => AN.on ? anClose() : analysis()],
   ['update', T('Перевірити оновлення', 'Check for updates'), L(42), '', () => updCheck(true)],
+  ['news', T('Що нового', 'What is new'), L(42), '', () => news(NEWS)],
   ['reindex', L(270), L(42), '', () => { api.call('index_rebuild').catch(fail); island(L(271)); }], ['help', L(272), L(42), 'F1', help], ['settings', L(153), L(42), 'Ctrl+,', settings],
   ['sidebar', L(161), L(43), 'Ctrl+Shift+B', () => { S.cfg.side = !S.cfg.side; applyCfg(); save(); setTimeout(scheduleDraw, 260); }],
   ...VIEW_IDS.map(v => [v, L(VIEWS[v].n), L(43), 'Ctrl+Shift+' + VIEWS[v].k + (v === 'brief' ? ' · Ctrl+F1' : v === 'full' ? ' · Ctrl+F2' : ''), () => setView(v)]),
@@ -1416,28 +1418,45 @@ const updLater = () => { S.upd.later = Date.now() + DAY; save(); };
 function swipe(el, shut) {
   const gone = (dx, dy) => { el.style.transition = 'transform .25s,opacity .25s'; el.style.transform = `translate(calc(-50% + ${dx}px),${dy}px)`; el.style.opacity = 0; el.inert = true; setTimeout(() => { el.remove(); updRoom(); }, 260); shut(); };
   let from = null; const back = () => { from = null; el.style.transition = 'transform .2s'; el.style.transform = ''; };
-  el.onpointerdown = e => { if (e.button || e.target.closest('button')) return; from = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); el.style.transition = 'none'; };
-  el.onpointermove = e => { if (from) el.style.transform = `translate(calc(-50% + ${e.clientX - from[0]}px),${e.clientY - from[1]}px)`; };
+  el.onpointerdown = e => { el._moved = false; if (e.button || e.target.closest('button')) return; from = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); el.style.transition = 'none'; };
+  el.onpointermove = e => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) el._moved = true; if (from) el.style.transform = `translate(calc(-50% + ${e.clientX - from[0]}px),${e.clientY - from[1]}px)`; };
   el.onpointercancel = back;
   el.onpointerup = e => { if (!from) return; const dx = e.clientX - from[0], dy = e.clientY - from[1]; if (Math.hypot(dx, dy) > 50) { from = null; gone(dx * 5, dy * 5); } else back(); };
   return gone;
 }
 const updRoom = () => document.body.classList.toggle('hasupd', !!$('#upd'));
 /* buttons: [title, action, main]; without buttons it is the progress and cannot be put aside. */
-function updShow(text, buttons = [], shut = updLater) {
+function updShow(text, buttons = [], shut = updLater, tap) {
   let el = $('#upd:not([inert])'); if (el && text && !buttons.length && !$('button', el)) { $('span', el).textContent = text; return; }
   if (el) el.remove(); updGone = null; if (!text) return updRoom();
   el = document.createElement('div'); el.id = 'upd'; el.innerHTML = `<span>${esc(text)}</span>`;
   for (const [title, run, main] of buttons) { const b = document.createElement('button'); b.className = 'pill' + (main ? ' on' : ''); b.textContent = title; b.onclick = run; el.append(b); }
   // The press must not reach the window: it closes menus there and takes the focus away from the list.
   for (const ev of ['mousedown', 'click', 'dblclick', 'auxclick', 'contextmenu']) el.addEventListener(ev, e => { e.stopPropagation(); if (ev === 'mousedown' || ev === 'contextmenu') e.preventDefault(); });
+  if (tap) { const s = $('span', el); s.className = 'tap'; s.setAttribute('role', 'button'); s.title = T('Що нового', 'What is new'); el.addEventListener('click', e => { if (!e.target.closest('button') && !el._moved) tap(); }); }
   win.append(el); if (buttons.length) updGone = swipe(el, shut); updRoom();
 }
 const updAside = () => updGone && updGone(0, -50), LATER = () => [T('Пізніше', 'Later'), updAside];
 const updPage = main => [T('Завантажити', 'Download'), () => { updLater(); updShow(''); api.call('open_path', { path: RELEASE_PAGE, verb: '' }).catch(fail); }, main];
 function updOffer() {
   const v = S.upd.found; if (!v || updBusy) return;
-  updShow(T('Вийшла версія ', 'New version ') + short(v), [LATER(), ABOUT.installed ? [T('Оновити', 'Update'), updGo, true] : updPage(true)]);
+  const act = ABOUT.installed ? [T('Оновити', 'Update'), updGo, true] : updPage(true);
+  updShow(T('Вийшла версія ', 'New version ') + short(v), [LATER(), act], updLater, () => { const n = S.upd.news || []; if (n.length) news(n, act); else api.call('open_path', { path: RELEASE_PAGE, verb: '' }).catch(fail); });
+}
+/* What is new: in the version offered (then with the button that installs it), after an update, or the whole list. */
+function news(list, act) {
+  const item = n => `<section><h4>${T('Версія ', 'Version ')}${esc(short(n.v))}</h4><ul>${(LANG === 'en' ? n.en : n.uk).map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
+  dlg({ title: T('Що нового', 'What is new'), cls: 'news', focus: false, html: list.map(item).join(''), cancel: act ? T('Закрити', 'Close') : '', ok: act ? act[0] : undefined, onOk: () => { if (act) setTimeout(act[1]); } });
+}
+/* The first start of a new version, however it was installed. If something is open or being typed, a notice waits instead of the window. */
+function newsAfter(old) {
+  const now = ABOUT.version, was = S.upd.seen; if (ABOUT.trial || was === now) return false;
+  S.upd.seen = now; save(); if (!old || was && !newer(now, was)) return false;
+  const list = NEWS.filter(n => !newer(n.v, now) && (was ? newer(n.v, was) : n.v === now)); if (!list.length) return false;
+  const shut = () => updShow('');
+  if (UI.length || document.activeElement.value) updShow(T('Програму оновлено до версії ', 'Updated to version ') + short(now), [[T('Що нового', 'What is new'), () => { shut(); news(list); }, true]], () => {}, () => { shut(); news(list); });
+  else news(list);
+  return true;
 }
 const updWhy = er => /HTTP (403|429)/.test(er) ? T('GitHub просить зачекати: забагато запитів. Спробуйте за годину', 'GitHub asks to wait: too many requests. Try again in an hour') : T('Не вдалося перевірити оновлення: ', 'Could not check for updates: ') + er.replace(/\s+/g, ' ').slice(0, 140);
 async function updCheck(asked) {
@@ -1449,7 +1468,7 @@ async function updCheck(asked) {
     if (Date.now() < Math.max(u.next || 0, updRetry)) return;
   }
   try {
-    const r = await api.call('update_check'); if (updBusy) return; u.next = Date.now() + DAY; u.found = r.newer ? r.version : null; save();
+    const r = await api.call('update_check'); if (updBusy) return; u.next = Date.now() + DAY; u.found = r.newer ? r.version : null; u.news = r.newer ? r.news || [] : []; save();
     if (r.newer) { if (asked || Date.now() > (u.later || 0)) updOffer(); } else { updShow(''); if (asked) island(T('У вас найновіша версія: ', 'You have the latest version: ') + short(ABOUT.version)); }
   } catch (er) { updRetry = Date.now() + HOUR; if (asked) island(updWhy(String(er))); }
 }
@@ -1483,11 +1502,11 @@ async function updGo() {
 /* The first start after an update says how it went. While the installer may still be waiting for the app to close, nothing is said. */
 function updDone() {
   const x = S.upd.tried; if (!x) return;
-  if (!newer(x.v, ABOUT.version)) { S.upd.tried = S.upd.found = null; save(); return island(T('Програму оновлено до версії ', 'Updated to version ') + short(ABOUT.version)); }
+  if (!newer(x.v, ABOUT.version)) { S.upd.tried = S.upd.found = null; S.upd.news = []; save(); return island(T('Програму оновлено до версії ', 'Updated to version ') + short(ABOUT.version)); }
   setTimeout(() => { S.upd.tried = null; save(); updFail(); }, Math.max(0, x.at + 180000 - Date.now()));
 }
-async function updStart() {
-  ABOUT = await api.call('app_about').catch(() => ABOUT); setTimeout(updDone, 700);
+async function updStart(old) {
+  ABOUT = await api.call('app_about').catch(() => ABOUT); setTimeout(() => { updDone(); newsAfter(old); }, 700);
   setTimeout(updCheck, 5000); setInterval(updCheck, HOUR);
 }
 
@@ -1541,8 +1560,8 @@ async function updStart() {
   });
   const arg = await api.call('startup_path').catch(() => null); if (arg) openArg(arg);
   if (!st) setTimeout(() => island(L(309)), 600);
-  updStart();
+  updStart(!!st);
 })();
 
-window.__gc = { AN, analysis, anClose, updCheck, CARDS_: CARDS, S, tabOf, UI, A, go, trash, photos, moveLooks };
+window.__gc = { news, newsAfter, ABOUT_: () => ABOUT, AN, analysis, anClose, updCheck, CARDS_: CARDS, S, tabOf, UI, A, go, trash, photos, moveLooks };
 })();

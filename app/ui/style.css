@@ -275,11 +275,13 @@ body.nocolor #top .logo,body.nocolor.light #top .logo{color:var(--ink)}
 .r.drop,.cr.drop,.tab.drop{background:color-mix(in srgb,var(--acc) 28%,transparent)!important;box-shadow:inset 0 0 0 1px var(--acc)}
 #drophint{position:fixed;left:0;top:0;z-index:60;pointer-events:none;height:26px;line-height:26px;padding:0 12px;border-radius:13px;background:var(--ink);color:var(--paper);font-weight:600;white-space:nowrap;max-width:360px;overflow:hidden;text-overflow:ellipsis}
 body.monologo .logo{color:var(--ink)!important}body.monologo .logo path,body.monologo .logo rect{fill:currentColor}
-#ab-lic,#ab-cmds{color:var(--acc)}
+#ab-lic,#ab-cmds,#ab-news{color:var(--acc)}
 .binbtn{flex:none;height:26px;padding:0 11px;margin:0 2px;gap:6px;font-size:12.5px;display:inline-flex;align-items:center;white-space:nowrap}
 .keys code{opacity:.45;font-size:11.5px;margin-left:8px}
 /* a new version: the same strip at the top as the ordinary messages, but it stays; those move below it */
 #upd{position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:39;display:flex;align-items:center;gap:8px;border-radius:0 0 20px 20px;border:1px solid var(--rim);border-top:0;padding:6px 8px 8px 18px;max-width:92%;white-space:nowrap;background:rgba(var(--g),.94);backdrop-filter:blur(40px);cursor:grab;touch-action:none;user-select:none;animation:updin .3s cubic-bezier(.2,.8,.2,1);font-variant-numeric:tabular-nums}
+#upd .tap{cursor:pointer;text-decoration:underline;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}
+.dlg.news{width:560px;max-width:92vw}.news section+section{margin-top:18px}.news h4{margin:0 0 6px;font-size:13px;font-weight:600;opacity:.65}.news ul{margin:0;padding-left:18px;line-height:1.5}.news li+li{margin-top:5px}.news li::marker{color:currentColor}
 #upd span{overflow:hidden;text-overflow:ellipsis;margin-right:8px}#upd .pill{height:30px}#upd:active{cursor:grabbing}@keyframes updin{from{transform:translate(-50%,-110%)}}
 body.real #upd{text-shadow:none}body.hasupd #island{border-radius:16px;border-top:1px solid var(--rim)}body.hasupd #island.show{transform:translate(-50%,54px)}
 

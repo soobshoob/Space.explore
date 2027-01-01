@@ -12,6 +12,7 @@ EXE, FOLDER = APPDIR / "SpaceExplore.exe", LOCAL / "SpaceExplore-update"
 STATE = LOCAL / "SpaceExplore" / "state.json"
 PICS = ROOT / "pictures"; PICS.mkdir(exist_ok=True)
 PORT = 8765
+old_short = re.sub(r"^(\d+\.\d+)\.0$", r"\1", OLD)
 server = {"bad": False, "asked": 0}
 body = SETUP[NEW].read_bytes()
 
@@ -22,7 +23,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             server["asked"] += 1
             name = SETUP[NEW].name
             sha = "0" * 64 if server["bad"] else hashlib.sha256(body).hexdigest()
-            data = json.dumps({"tag_name": "v" + NEW, "assets": [{"name": name, "size": len(body), "digest": "sha256:" + sha, "browser_download_url": f"http://127.0.0.1:{PORT}/v{NEW}/{name}"}]}).encode()
+            data = json.dumps({"tag_name": "v" + NEW, "assets": [{"name": name, "size": len(body), "digest": "sha256:" + sha, "browser_download_url": f"http://127.0.0.1:{PORT}/v{NEW}/{name}"}], "news": [{"v": NEW, "uk": ["З мережі <b>так</b>"], "en": ["From the net <b>so</b>"]}, {"v": OLD, "uk": ["старе"], "en": ["old"]}]}).encode()
         else:
             data = body
         self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -223,7 +224,9 @@ with sync_playwright() as p:
     ok("folders are set", x.evaluate(folders) == was, was)
 
     before = pid()
-    x.click("#upd .pill.on")
+    x.click("#upd .tap"); time.sleep(0.5); told = x.evaluate("document.querySelector('.dlg.news').innerText"); x.screenshot(path=PICS / "6-news.png")
+    ok("the notice tells what is new", "9.10" in told and "<b>" in told and old_short not in told, ascii(told))
+    x.click(".dlg.news [data-ok]")
     ok("replaced and opened again", until(lambda: installed() == NEW and pid() and pid() != before, 90), str(pid()))
 
 with sync_playwright() as p:
@@ -231,6 +234,8 @@ with sync_playwright() as p:
     # The message itself goes away after a few seconds; its text stays in the page.
     ok("it says so", until(lambda: "9.10" in x.evaluate("document.querySelector('#island').textContent"), 15), x.evaluate("document.querySelector('#island').textContent"))
     x.screenshot(path=PICS / "3-updated.png")
+    told = until(lambda: x.evaluate("document.querySelector('.dlg.news').innerText"), 10) or ""
+    ok("and tells what is new", "9.10" in told and ("Перевірка" in told or "The check" in told) and old_short not in told, ascii(told)); x.screenshot(path=PICS / "7-after.png"); x.keyboard.press("Escape")
     ok("the new version runs", x.evaluate(invoke, ["app_version", {}]) == f'ok "{NEW}"')
     ok("the same folders", x.evaluate(folders) == was, x.evaluate(folders))
     ok("the installer is deleted", until(lambda: not FOLDER.exists(), 100))

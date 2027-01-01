@@ -24,7 +24,7 @@
 
 Це персональна програма: її розробку виконував ШІ. Користуватися й переробляти можна безкоштовно, продавати не можна. Навіщо так — у [ліцензії](LICENSE.uk.md). Код відкритий для перегляду й змін (source available).
 
-**Стан:** версія 0.9.1, рання. Операції з файлами, кошик і оновлення перевіряються тестами на справжній Windows; решту інтерфейсу — у браузері.
+**Стан:** версія 0.10.0, рання. Операції з файлами, кошик і оновлення перевіряються тестами на справжній Windows; решту інтерфейсу — у браузері.
 
 ### Встановлення
 
@@ -102,7 +102,7 @@ The logic and keys of Total Commander, the look of the Space family (next to [Sp
 
 This is a personal program: AI did the development. Using and reshaping it is free of charge, selling it is not allowed. The reasons are in the [license](LICENSE.md). The project is source available.
 
-**Status:** version 0.9.1, early. File operations, the Recycle Bin and updates are tested on real Windows; the rest of the interface in a browser.
+**Status:** version 0.10.0, early. File operations, the Recycle Bin and updates are tested on real Windows; the rest of the interface in a browser.
 
 ### Install
 

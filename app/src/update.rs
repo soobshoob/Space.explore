@@ -45,6 +45,24 @@ pub struct Release {
     pub url: String,
     pub sha: String,
     pub size: u64,
+    pub news: Vec<News>,
+}
+/// What is new in one version, in the two languages of the interface.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct News {
+    pub v: String,
+    pub uk: Vec<String>,
+    pub en: Vec<String>,
+}
+/// Only text, and not too much of it: it comes from the network and is shown as it is.
+fn news(v: &Value) -> Vec<News> {
+    let lines = |x: &Value| x.as_array().into_iter().flatten().filter_map(Value::as_str).take(12).map(|s| s.chars().take(300).collect()).collect();
+    let one = |n: &Value| {
+        let v = n["v"].as_str()?;
+        parts(v)?;
+        Some(News { v: v.into(), uk: lines(&n["uk"]), en: lines(&n["en"]) })
+    };
+    v.as_array().into_iter().flatten().take(12).filter_map(one).collect()
 }
 pub fn read(v: &Value, from: &str) -> Option<Release> {
     let version = v["tag_name"].as_str()?.trim_start_matches('v').to_string();
@@ -54,7 +72,7 @@ pub fn read(v: &Value, from: &str) -> Option<Release> {
     let url = a["browser_download_url"].as_str()?.to_string();
     let sha = a["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
     let size = a["size"].as_u64()?;
-    (url.starts_with(from) && sha.len() == 64 && size > 0 && size < LIMIT).then_some(Release { version, url, sha, size })
+    (url.starts_with(from) && sha.len() == 64 && size > 0 && size < LIMIT).then(|| Release { version, url, sha, size, news: news(&v["news"]) })
 }
 
 static GOT: AtomicU64 = AtomicU64::new(0);
@@ -266,11 +284,25 @@ mod tests {
         let name = "SpaceExplore-0.24.0-setup.exe";
         let ok = json!({ "tag_name": "v0.24.0", "assets": [{ "name": "SpaceExplore-0.24.0-portable.zip" }, { "name": name, "size": 5, "digest": format!("sha256:{}", "a".repeat(64)), "browser_download_url": format!("{FROM}v0.24.0/{name}") }] });
         assert_eq!(read(&ok, FROM).unwrap().version, "0.24.0");
+        assert!(read(&ok, FROM).unwrap().news.is_empty());
+        let mut told = ok.clone();
+        told["news"] = json!([{ "v": "0.24.0", "uk": ["а", 5, "б"], "en": ["x".repeat(900)] }, { "v": "?" }, 7]);
+        let n = read(&told, FROM).unwrap().news;
+        assert_eq!((n.len(), n[0].uk.len(), n[0].en[0].len()), (1, 2, 300));
         for (k, v) in [("browser_download_url", json!("https://evil.example/x.exe")), ("browser_download_url", json!("https://github.com/other/Space.explore/releases/download/v0.24.0/x")), ("digest", Value::Null), ("digest", json!("md5:1")), ("size", json!(0)), ("name", json!("SpaceExplore-0.23.0-setup.exe"))] {
             let mut b = ok.clone();
             b["assets"][1][k] = v;
             assert!(read(&b, FROM).is_none(), "{k}")
         }
+    }
+    /// Every version tells what is new in it, in both languages.
+    #[test]
+    fn this_version_has_news() {
+        let s = include_str!("../ui/news.js");
+        let all = news(&serde_json::from_str(&s[s.find('[').unwrap()..=s.rfind(']').unwrap()]).unwrap());
+        assert!(all.iter().all(|n| !n.uk.is_empty() && n.uk.len() == n.en.len()));
+        assert!(all.windows(2).all(|w| newer(&w[0].v, &w[1].v)));
+        assert_eq!(all[0].v, NOW);
     }
     /// A server of one's own on this machine: a good file, a wrong sum, a wrong size, no file, no server.
     #[test]
@@ -289,7 +321,7 @@ mod tests {
             }
         });
         let d = std::env::temp_dir().join(format!("space-upd-{}", std::process::id()));
-        let good = Release { version: "9.9.9".into(), url: format!("{base}/good"), sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(), size: 3 };
+        let good = Release { version: "9.9.9".into(), url: format!("{base}/good"), sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(), size: 3, news: vec![] };
         load_to(&good, &d).unwrap();
         assert_eq!(progress(), 100);
         assert!(std::fs::remove_file(d.join(FILE)).is_err(), "held");
